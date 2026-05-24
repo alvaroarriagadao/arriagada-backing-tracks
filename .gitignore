@@ -39,3 +39,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Audio files — too large for git, deployed via Vercel CLI directly
+public/backingtracks/
+
+# Upload scripts
+scripts/
