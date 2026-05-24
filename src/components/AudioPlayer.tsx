@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, Repeat, Shuffle } from 'lucide-react'
-import type { Track } from '@/data/tracks'
+import type { Track } from '@/types/track'
 
 interface Props {
   playlist: Track[]
@@ -38,7 +38,7 @@ export default function AudioPlayer({ playlist, currentIndex, isPlaying, onPlayP
     const a = audioRef.current
     if (!a || !track) return
     setTime(0); setDuration(0); setBuffering(true)
-    a.src = track.file
+    a.src = track.url
     a.load()
     if (isPlaying) a.play().catch(() => {})
   }, [track?.id]) // eslint-disable-line react-hooks/exhaustive-deps
