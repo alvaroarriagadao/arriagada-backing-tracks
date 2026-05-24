@@ -17,29 +17,26 @@ interface Props {
 
 function fmt(s: number) {
   if (!isFinite(s) || isNaN(s)) return '0:00'
-  const m = Math.floor(s / 60)
-  return `${m}:${Math.floor(s % 60).toString().padStart(2, '0')}`
+  return `${Math.floor(s / 60)}:${Math.floor(s % 60).toString().padStart(2, '0')}`
 }
 
 export default function AudioPlayer({ playlist, currentIndex, isPlaying, onPlayPause, onNext, onPrev, onEnded, onIndexChange }: Props) {
-  const audioRef = useRef<HTMLAudioElement>(null)
-  const [time, setTime] = useState(0)
-  const [duration, setDuration] = useState(0)
-  const [volume, setVolume] = useState(0.85)
-  const [muted, setMuted] = useState(false)
-  const [repeat, setRepeat] = useState(false)
+  const audioRef  = useRef<HTMLAudioElement>(null)
+  const [time, setTime]       = useState(0)
+  const [dur, setDur]         = useState(0)
+  const [vol, setVol]         = useState(0.85)
+  const [muted, setMuted]     = useState(false)
+  const [repeat, setRepeat]   = useState(false)
   const [shuffle, setShuffle] = useState(false)
-  const [buffering, setBuffering] = useState(false)
+  const [buf, setBuf]         = useState(false)
 
   const track = playlist[currentIndex] ?? null
-  const pct = duration ? (time / duration) * 100 : 0
+  const pct   = dur ? (time / dur) * 100 : 0
 
   useEffect(() => {
-    const a = audioRef.current
-    if (!a || !track) return
-    setTime(0); setDuration(0); setBuffering(true)
-    a.src = track.url
-    a.load()
+    const a = audioRef.current; if (!a || !track) return
+    setTime(0); setDur(0); setBuf(true)
+    a.src = track.url; a.load()
     if (isPlaying) a.play().catch(() => {})
   }, [track?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -49,97 +46,99 @@ export default function AudioPlayer({ playlist, currentIndex, isPlaying, onPlayP
   }, [isPlaying])
 
   useEffect(() => {
-    if (audioRef.current) audioRef.current.volume = muted ? 0 : volume
-  }, [volume, muted])
+    if (audioRef.current) audioRef.current.volume = muted ? 0 : vol
+  }, [vol, muted])
 
-  const onTimeUpdate = useCallback(() => { if (audioRef.current) setTime(audioRef.current.currentTime) }, [])
-  const onMeta      = useCallback(() => { if (audioRef.current) { setDuration(audioRef.current.duration); setBuffering(false) } }, [])
-  const onEnded2    = useCallback(() => {
-    if (repeat) { audioRef.current?.play(); return }
+  const onTU  = useCallback(() => { if (audioRef.current) setTime(audioRef.current.currentTime) }, [])
+  const onMeta= useCallback(() => { if (audioRef.current) { setDur(audioRef.current.duration); setBuf(false) } }, [])
+  const onEnd = useCallback(() => {
+    if (repeat)  { audioRef.current?.play(); return }
     if (shuffle) { onIndexChange(Math.floor(Math.random() * playlist.length)); return }
     onEnded()
   }, [repeat, shuffle, playlist.length, onEnded, onIndexChange])
 
-  const seek = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const v = parseFloat(e.target.value)
+  const seek  = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const v = +e.target.value
     if (audioRef.current) audioRef.current.currentTime = v
     setTime(v)
   }
 
   return (
-    <div className="player-bar fixed bottom-0 inset-x-0 z-50">
-      {/* Thin waveform progress strip */}
-      <div className="relative h-[3px] bg-[#111] cursor-pointer group">
-        <div className="absolute inset-y-0 left-0 bg-gradient-to-r from-[#666] to-[#bbb] pointer-events-none transition-all" style={{ width: `${pct}%` }} />
-        <input type="range" min={0} max={duration || 100} step={0.1} value={time} onChange={seek}
+    /* fixed bottom-0, full width on mobile, right 50% on desktop */
+    <div className="fixed bottom-0 left-0 right-0 lg:left-1/2 z-50"
+      style={{ background: 'rgba(4,4,4,0.96)', backdropFilter: 'blur(24px)', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+
+      {/* Thin progress strip */}
+      <div className="relative h-[2px] bg-[#111] cursor-pointer">
+        <div className="absolute inset-y-0 left-0 pointer-events-none transition-all duration-100"
+          style={{ width: `${pct}%`, background: 'linear-gradient(to right, #555, #b0b0b0)' }} />
+        <input type="range" min={0} max={dur || 100} step={0.1} value={time} onChange={seek}
           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
       </div>
 
-      <div className="max-w-5xl mx-auto px-4 md:px-8 py-3 grid grid-cols-3 items-center gap-4">
+      <div className="px-4 py-3 flex items-center gap-3">
+
         {/* Track info */}
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="shrink-0 w-9 h-9 rounded-lg flex items-center justify-center"
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <div className="shrink-0 w-8 h-8 rounded-lg flex items-center justify-center"
             style={{ background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.06)' }}>
-            {isPlaying && !buffering
-              ? <div className="eq"><span/><span/><span/></div>
-              : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#555" strokeWidth="1.5" strokeLinecap="round">
-                  <path d="M9 18V5l12-2v13M9 18c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2zm12 0c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2z"/>
+            {isPlaying && !buf
+              ? <div className="eq"><span /><span /><span /></div>
+              : <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#444" strokeWidth="1.5" strokeLinecap="round">
+                  <path d="M9 18V5l12-2v13M9 18c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2zm12 0c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2z" />
                 </svg>
             }
           </div>
-          <div className="overflow-hidden">
-            <p className="text-[13px] font-semibold text-gray-200 truncate">{track?.name ?? '—'}</p>
-            <p className="text-[11px] text-gray-600 mt-0.5">{fmt(time)} / {fmt(duration)}</p>
+          <div className="overflow-hidden min-w-0">
+            <p className="text-[12px] font-semibold truncate text-gray-300">{track?.name ?? '—'}</p>
+            <p className="text-[10px] text-gray-700 mt-0.5">{fmt(time)} / {fmt(dur)}</p>
           </div>
         </div>
 
-        {/* Controls — center */}
-        <div className="flex items-center justify-center gap-2 md:gap-4">
-          <button onClick={() => setShuffle(s => !s)} title="Shuffle"
-            className="p-1.5 transition-colors" style={{ color: shuffle ? '#c0c0c0' : '#3a3a3a' }}>
-            <Shuffle size={14} />
+        {/* Controls */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button onClick={() => setShuffle(s => !s)} className="p-1 transition-colors"
+            style={{ color: shuffle ? '#b0b0b0' : '#2e2e2e' }} title="Shuffle">
+            <Shuffle size={13} />
           </button>
-          <button onClick={onPrev} className="p-2 text-gray-500 hover:text-gray-200 transition-colors">
-            <SkipBack size={19} fill="currentColor" />
+          <button onClick={onPrev} className="p-1.5 text-gray-600 hover:text-gray-200 transition-colors">
+            <SkipBack size={17} fill="currentColor" />
           </button>
 
-          {/* Main play button */}
+          {/* Play button */}
           <button onClick={onPlayPause} disabled={!track}
-            className="relative w-11 h-11 rounded-full flex items-center justify-center transition-all hover:scale-105 active:scale-95 disabled:opacity-30"
-            style={{ background: 'linear-gradient(145deg, #c0c0c0 0%, #787878 100%)', boxShadow: '0 4px 20px rgba(192,192,192,.2)' }}>
-            {buffering
+            className="w-10 h-10 rounded-full flex items-center justify-center transition-all hover:scale-105 active:scale-95 disabled:opacity-30"
+            style={{ background: 'linear-gradient(145deg, #b0b0b0, #666)', boxShadow: '0 3px 16px rgba(192,192,192,0.2)' }}>
+            {buf
               ? <div className="w-4 h-4 border-2 border-black/40 border-t-black rounded-full animate-spin" />
               : isPlaying
-                ? <Pause  size={18} fill="black" color="black" />
-                : <Play   size={18} fill="black" color="black" className="ml-0.5" />
+                ? <Pause  size={16} fill="black" color="black" />
+                : <Play   size={16} fill="black" color="black" className="ml-0.5" />
             }
           </button>
 
-          <button onClick={onNext} className="p-2 text-gray-500 hover:text-gray-200 transition-colors">
-            <SkipForward size={19} fill="currentColor" />
+          <button onClick={onNext} className="p-1.5 text-gray-600 hover:text-gray-200 transition-colors">
+            <SkipForward size={17} fill="currentColor" />
           </button>
-          <button onClick={() => setRepeat(r => !r)} title="Repeat"
-            className="p-1.5 transition-colors" style={{ color: repeat ? '#c0c0c0' : '#3a3a3a' }}>
-            <Repeat size={14} />
+          <button onClick={() => setRepeat(r => !r)} className="p-1 transition-colors"
+            style={{ color: repeat ? '#b0b0b0' : '#2e2e2e' }} title="Repeat">
+            <Repeat size={13} />
           </button>
         </div>
 
-        {/* Volume — right */}
-        <div className="hidden md:flex items-center gap-2 justify-end">
-          <button onClick={() => setMuted(m => !m)} className="text-gray-600 hover:text-gray-300 transition-colors">
-            {muted || volume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
+        {/* Volume */}
+        <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+          <button onClick={() => setMuted(m => !m)} className="text-gray-700 hover:text-gray-400 transition-colors">
+            {muted || vol === 0 ? <VolumeX size={14} /> : <Volume2 size={14} />}
           </button>
-          <input type="range" min={0} max={1} step={0.01}
-            value={muted ? 0 : volume}
-            onChange={e => { setVolume(+e.target.value); setMuted(false) }}
-            className="w-20" />
+          <input type="range" min={0} max={1} step={0.01} value={muted ? 0 : vol}
+            onChange={e => { setVol(+e.target.value); setMuted(false) }} className="w-16" />
         </div>
       </div>
 
       <audio ref={audioRef}
-        onTimeUpdate={onTimeUpdate} onLoadedMetadata={onMeta}
-        onEnded={onEnded2} onWaiting={() => setBuffering(true)} onCanPlay={() => setBuffering(false)}
-        preload="auto" />
+        onTimeUpdate={onTU} onLoadedMetadata={onMeta} onEnded={onEnd}
+        onWaiting={() => setBuf(true)} onCanPlay={() => setBuf(false)} preload="auto" />
     </div>
   )
 }
