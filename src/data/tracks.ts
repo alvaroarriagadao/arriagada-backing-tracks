@@ -16,5 +16,5 @@ export const TRACKS: Track[] = [
   { id: '07', name: 'Check It Out',                   artist: '',                  file: '/backingtracks/07-check-it-out.mp3',      format: 'mp3' },
   { id: '08', name: 'Rey Satán',                      artist: 'Alejandro Silva',   file: '/backingtracks/08-rey-satan.wav',         format: 'wav' },
   { id: '09', name: '80',                             artist: 'Alejandro Silva',   file: '/backingtracks/09-80.mp3',               format: 'mp3' },
-  { id: '10', name: 'No Desapareces (Alt)',           artist: 'Alejandro Silva',   file: '/backingtracks/10-no-desapareces-v2.wav', format: 'wav' },
+  // track 10 (No Desapareces Alt, 110MB WAV) removed — exceeds Vercel 100MB static file limit
 ]
