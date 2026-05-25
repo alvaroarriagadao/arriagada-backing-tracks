@@ -10,6 +10,8 @@ import AudioPlayer from '@/components/AudioPlayer'
 import TrackList from '@/components/TrackList'
 import NowPlaying from '@/components/NowPlaying'
 import UploadModal from '@/components/UploadModal'
+import LoginScreen from '@/components/LoginScreen'
+import { getSession } from '@/lib/auth'
 
 // ── persistence ───────────────────────────────────────────────────────────────
 const ORDER_KEY  = 'aa-order'
@@ -35,6 +37,7 @@ function saveShows(s: ShowMap) { localStorage.setItem(SHOWS_KEY, JSON.stringify(
 
 // ── page ──────────────────────────────────────────────────────────────────────
 export default function Home() {
+  const [authed, setAuthed]         = useState(false)
   const [allTracks, setAllTracks]   = useState<Track[]>(STATIC_TRACKS)
   const [tracks, setTracks]         = useState<Track[]>(STATIC_TRACKS)
   const [index, setIndex]           = useState(0)
@@ -46,7 +49,11 @@ export default function Home() {
   const [shows, setShows]           = useState<ShowMap>({})
   const [mounted, setMounted]       = useState(false)
 
+  // Check session on mount
+  useEffect(() => { setAuthed(getSession()) }, [])
+
   useEffect(() => {
+    if (!authed) return
     let combined = [...STATIC_TRACKS]
     supabase.from('tracks').select('*').order('position').then(({ data }) => {
       if (data?.length) {
@@ -62,7 +69,7 @@ export default function Home() {
       setShows(loadShows())
       setMounted(true)
     })
-  }, [])
+  }, [authed])
 
   const handlePlay    = useCallback((i: number) => { if (i === index) setPlaying(p => !p); else { setIndex(i); setPlaying(true) } }, [index])
   const handleNext    = useCallback(() => { setIndex(i => (i + 1) % tracks.length); setPlaying(true) }, [tracks.length])
@@ -111,6 +118,9 @@ export default function Home() {
 
   return (
     <>
+      {/* ── LOGIN — shown until authenticated ── */}
+      {!authed && <LoginScreen onAuth={() => setAuthed(true)} />}
+
       {/*
         ════════════════════════════════════════════════════════
         ROOT LAYOUT: flex row, full viewport height, no overflow
