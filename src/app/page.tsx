@@ -11,7 +11,7 @@ import TrackList from '@/components/TrackList'
 import NowPlaying from '@/components/NowPlaying'
 import UploadModal from '@/components/UploadModal'
 
-// ── persistence ──────────────────────────────────────────────────────────────
+// ── persistence ───────────────────────────────────────────────────────────────
 const ORDER_KEY  = 'aa-order'
 const HIDDEN_KEY = 'aa-hidden'
 const SHOWS_KEY  = 'aa-shows'
@@ -29,17 +29,11 @@ function loadOrder(all: Track[]): Track[] {
     return ordered.filter(t => !hidden.has(t.id))
   } catch { return all }
 }
-function saveOrder(tracks: Track[]) {
-  localStorage.setItem(ORDER_KEY, JSON.stringify(tracks.map(t => t.id)))
-}
-function loadShows(): ShowMap {
-  try { return JSON.parse(localStorage.getItem(SHOWS_KEY) || '{}') } catch { return {} }
-}
-function saveShows(shows: ShowMap) {
-  localStorage.setItem(SHOWS_KEY, JSON.stringify(shows))
-}
+function saveOrder(t: Track[]) { localStorage.setItem(ORDER_KEY, JSON.stringify(t.map(x => x.id))) }
+function loadShows(): ShowMap { try { return JSON.parse(localStorage.getItem(SHOWS_KEY) || '{}') } catch { return {} } }
+function saveShows(s: ShowMap) { localStorage.setItem(SHOWS_KEY, JSON.stringify(s)) }
 
-// ── component ─────────────────────────────────────────────────────────────────
+// ── page ──────────────────────────────────────────────────────────────────────
 export default function Home() {
   const [allTracks, setAllTracks]   = useState<Track[]>(STATIC_TRACKS)
   const [tracks, setTracks]         = useState<Track[]>(STATIC_TRACKS)
@@ -70,14 +64,10 @@ export default function Home() {
     })
   }, [])
 
-  const handlePlay = useCallback((i: number) => {
-    if (i === index) setPlaying(p => !p)
-    else { setIndex(i); setPlaying(true) }
-  }, [index])
-
-  const handleNext  = useCallback(() => { setIndex(i => (i + 1) % tracks.length); setPlaying(true) }, [tracks.length])
-  const handlePrev  = useCallback(() => { setIndex(i => (i - 1 + tracks.length) % tracks.length); setPlaying(true) }, [tracks.length])
-  const handleEnded = useCallback(() => { setIndex(i => (i + 1) % tracks.length); setPlaying(true) }, [tracks.length])
+  const handlePlay    = useCallback((i: number) => { if (i === index) setPlaying(p => !p); else { setIndex(i); setPlaying(true) } }, [index])
+  const handleNext    = useCallback(() => { setIndex(i => (i + 1) % tracks.length); setPlaying(true) }, [tracks.length])
+  const handlePrev    = useCallback(() => { setIndex(i => (i - 1 + tracks.length) % tracks.length); setPlaying(true) }, [tracks.length])
+  const handleEnded   = useCallback(() => { setIndex(i => (i + 1) % tracks.length); setPlaying(true) }, [tracks.length])
 
   const handleReorder = useCallback((reordered: Track[]) => {
     const id = tracks[index]?.id
@@ -105,140 +95,151 @@ export default function Home() {
     setShowUpload(false)
   }, [])
 
-  // shows
   const saveShow = () => {
     if (!showName.trim()) return
     const u = { ...shows, [showName.trim()]: tracks.map(t => t.id) }
     setShows(u); saveShows(u); setShowSave(false); setShowName('')
   }
   const loadShow = (name: string) => {
-    const ids = shows[name]
-    const map = new Map(allTracks.map(t => [t.id, t]))
+    const ids = shows[name]; const map = new Map(allTracks.map(t => [t.id, t]))
     const ord = ids.map(id => map.get(id)).filter(Boolean) as Track[]
     setTracks(ord); saveOrder(ord)
     const ni = ord.findIndex(t => t.id === tracks[index]?.id)
-    setIndex(ni !== -1 ? ni : 0)
-    setShowLoad(false)
+    setIndex(ni !== -1 ? ni : 0); setShowLoad(false)
   }
-  const delShow = (name: string) => {
-    const u = { ...shows }; delete u[name]; setShows(u); saveShows(u)
-  }
+  const delShow = (name: string) => { const u = { ...shows }; delete u[name]; setShows(u); saveShows(u) }
 
   return (
     <>
-      {/* ═══════════════════════════════════════════════════════
-          LEFT PANEL — 50% fixed, full height, logo + now-playing
-      ════════════════════════════════════════════════════════ */}
-      <div className="hidden lg:flex fixed top-0 left-0 w-1/2 h-screen flex-col items-center justify-center"
-        style={{ background: '#030303' }}>
-        <NowPlaying
-          track={tracks[index] ?? null}
-          isPlaying={playing}
-          totalTracks={tracks.length}
-          currentIndex={index}
-        />
-      </div>
+      {/*
+        ════════════════════════════════════════════════════════
+        ROOT LAYOUT: flex row, full viewport height, no overflow
+        Left  50% → logo panel (flex item, not fixed)
+        Right 50% → flex column, header + scrollable tracks
+        ════════════════════════════════════════════════════════
+      */}
+      <div style={{ display: 'flex', height: '100dvh', overflow: 'hidden', background: '#050505' }}>
 
-      {/* ═══════════════════════════════════════════════════════
-          RIGHT PANEL — 50% offset, scrollable, tracks + header
-      ════════════════════════════════════════════════════════ */}
-      <div className="lg:ml-[50%] min-h-screen flex flex-col"
-        style={{ background: '#050505' }}>
-
-        {/* ── MOBILE: compact logo strip ── */}
-        <div className="lg:hidden flex items-center gap-3 px-4 py-4 sticky top-0 z-40"
-          style={{ background: 'rgba(5,5,5,0.92)', backdropFilter: 'blur(20px)', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
-          <Image src="/logo.png" alt="AA" width={32} height={32} className="object-contain" />
-          <div className="flex-1 min-w-0">
-            <p className="text-[11px] font-bold tracking-[0.2em] text-gray-300 uppercase">Alvaro Arriagada</p>
-            {playing && tracks[index] && (
-              <p className="text-[10px] text-gray-600 truncate mt-0.5">{tracks[index].name}</p>
-            )}
-          </div>
-          {/* mobile upload */}
-          <button onClick={() => setShowUpload(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold"
-            style={{ background: 'linear-gradient(135deg, #555, #999)', color: '#000' }}>
-            <Upload size={11} /><span>Subir</span>
-          </button>
+        {/* ── LEFT 50% — logo panel, hidden on mobile ── */}
+        <div style={{
+          width: '50%', flexShrink: 0,
+          background: '#020202',
+          borderRight: '1px solid rgba(192,192,192,0.07)',
+          display: 'none',
+        }} className="left-panel">
+          <NowPlaying
+            track={tracks[index] ?? null}
+            isPlaying={playing}
+            totalTracks={tracks.length}
+            currentIndex={index}
+          />
         </div>
 
-        {/* ── DESKTOP header (within right panel) ── */}
-        <div className="hidden lg:flex items-center justify-between px-6 py-4 sticky top-0 z-40"
-          style={{ background: 'rgba(5,5,5,0.92)', backdropFilter: 'blur(20px)', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
-          <div className="flex items-center gap-2 text-[11px] text-gray-600"
-            style={{ background: 'rgba(255,255,255,.03)', border: '1px solid rgba(255,255,255,.04)', borderRadius: 8, padding: '6px 12px' }}>
-            <ListMusic size={11} /><span>{tracks.length} tracks</span>
+        {/* ── RIGHT 50% — header + track list (scrolls) ── */}
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+
+          {/* Mobile: compact sticky header */}
+          <div className="mobile-header" style={{
+            display: 'flex', alignItems: 'center', gap: 12,
+            padding: '12px 16px',
+            background: 'rgba(5,5,5,0.92)', backdropFilter: 'blur(20px)',
+            borderBottom: '1px solid rgba(255,255,255,0.05)',
+            flexShrink: 0,
+          }}>
+            <Image src="/logo.png" alt="AA" width={30} height={30} style={{ objectFit: 'contain' }} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.18em', color: '#ccc', textTransform: 'uppercase' }}>
+                Alvaro Arriagada
+              </p>
+              {playing && tracks[index] && (
+                <p style={{ fontSize: 10, color: '#555', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {tracks[index].name}
+                </p>
+              )}
+            </div>
+            <button onClick={() => setShowUpload(true)} style={{
+              display: 'flex', alignItems: 'center', gap: 6,
+              padding: '6px 12px', borderRadius: 8, border: 'none',
+              background: 'linear-gradient(135deg,#555,#999)', color: '#000',
+              fontSize: 11, fontWeight: 700, cursor: 'pointer',
+            }}>
+              <Upload size={11} /> Subir
+            </button>
           </div>
-          <div className="flex items-center gap-2">
+
+          {/* Desktop: header bar */}
+          <div className="desktop-header" style={{
+            display: 'none', alignItems: 'center', justifyContent: 'space-between',
+            padding: '12px 24px', flexShrink: 0,
+            background: 'rgba(5,5,5,0.92)', backdropFilter: 'blur(20px)',
+            borderBottom: '1px solid rgba(255,255,255,0.05)',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6,
+              padding: '6px 12px', borderRadius: 8,
+              background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.04)',
+              fontSize: 11, color: '#555' }}>
+              <ListMusic size={11} /> <span>{tracks.length} tracks</span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {Object.keys(shows).length > 0 && (
+                <button onClick={() => setShowLoad(true)} style={btnGhost}>
+                  <FolderOpen size={12} /> <span>Shows</span>
+                </button>
+              )}
+              <button onClick={() => setShowSave(true)} style={btnGhost}>
+                <Save size={12} /> <span>Guardar show</span>
+              </button>
+              <button onClick={() => setShowUpload(true)} style={btnSilver}>
+                <Upload size={12} /> <span>Subir</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Section label */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '16px 24px 12px', flexShrink: 0 }}>
+            <div style={{ flex: 1, height: 1, background: 'linear-gradient(to right, transparent, rgba(255,255,255,.06))' }} />
+            <span style={{ fontSize: 9, letterSpacing: '0.45em', color: '#2a2a2a', textTransform: 'uppercase' }}>Set List</span>
+            <div style={{ flex: 1, height: 1, background: 'linear-gradient(to left, transparent, rgba(255,255,255,.06))' }} />
+          </div>
+
+          {/* Track list — this div scrolls */}
+          <div style={{ flex: 1, overflowY: 'auto', padding: '0 16px 120px' }} className="track-scroll">
+            {mounted ? (
+              <TrackList
+                tracks={tracks}
+                currentIndex={index}
+                isPlaying={playing}
+                onPlay={handlePlay}
+                onReorder={handleReorder}
+                onDelete={handleDelete}
+              />
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {STATIC_TRACKS.map((_, i) => (
+                  <div key={i} style={{ height: 56, borderRadius: 12, background: 'rgba(255,255,255,.02)', animation: 'shimmer 1.2s ease-in-out infinite' }} />
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Mobile: show buttons */}
+          <div className="mobile-shows" style={{
+            display: 'flex', gap: 8, padding: '8px 16px 12px', flexShrink: 0,
+          }}>
             {Object.keys(shows).length > 0 && (
-              <button onClick={() => setShowLoad(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] text-gray-500 hover:text-gray-200 transition-all"
-                style={{ background: 'rgba(255,255,255,.03)', border: '1px solid rgba(255,255,255,.04)' }}>
-                <FolderOpen size={12} /><span>Shows</span>
+              <button onClick={() => setShowLoad(true)} style={{ ...btnGhost, flex: 1, justifyContent: 'center' }}>
+                <FolderOpen size={12} /> <span>Cargar show</span>
               </button>
             )}
-            <button onClick={() => setShowSave(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] text-gray-500 hover:text-gray-200 transition-all"
-              style={{ background: 'rgba(255,255,255,.03)', border: '1px solid rgba(255,255,255,.04)' }}>
-              <Save size={12} /><span>Guardar show</span>
-            </button>
-            <button onClick={() => setShowUpload(true)}
-              className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-[12px] font-semibold hover:brightness-110 active:scale-95 transition-all"
-              style={{ background: 'linear-gradient(135deg, #555, #999)', color: '#000' }}>
-              <Upload size={12} /><span>Subir</span>
+            <button onClick={() => setShowSave(true)} style={{ ...btnGhost, flex: 1, justifyContent: 'center' }}>
+              <Save size={12} /> <span>Guardar show</span>
             </button>
           </div>
-        </div>
 
-        {/* ── Section label ── */}
-        <div className="flex items-center gap-3 mx-5 lg:mx-6 mt-5 mb-4">
-          <div className="flex-1 h-px" style={{ background: 'linear-gradient(to right, transparent, rgba(255,255,255,.06))' }} />
-          <span className="text-[9px] tracking-[0.45em] text-gray-700 uppercase">Set List</span>
-          <div className="flex-1 h-px" style={{ background: 'linear-gradient(to left, transparent, rgba(255,255,255,.06))' }} />
-        </div>
+        </div>{/* end right panel */}
+      </div>{/* end flex root */}
 
-        {/* ── Track list ── */}
-        <div className="flex-1 px-4 lg:px-6 pb-32">
-          {mounted ? (
-            <TrackList
-              tracks={tracks}
-              currentIndex={index}
-              isPlaying={playing}
-              onPlay={handlePlay}
-              onReorder={handleReorder}
-              onDelete={handleDelete}
-            />
-          ) : (
-            <div className="flex flex-col gap-2">
-              {STATIC_TRACKS.map((_, i) => (
-                <div key={i} className="h-14 rounded-xl animate-pulse"
-                  style={{ background: 'rgba(255,255,255,.02)' }} />
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* ── Mobile: shows buttons at bottom ── */}
-        <div className="lg:hidden flex items-center gap-2 px-4 pb-4 pt-2">
-          {Object.keys(shows).length > 0 && (
-            <button onClick={() => setShowLoad(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[11px] text-gray-500 flex-1 justify-center"
-              style={{ background: 'rgba(255,255,255,.03)', border: '1px solid rgba(255,255,255,.04)' }}>
-              <FolderOpen size={12} /><span>Cargar show</span>
-            </button>
-          )}
-          <button onClick={() => setShowSave(true)}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-[11px] text-gray-500 flex-1 justify-center"
-            style={{ background: 'rgba(255,255,255,.03)', border: '1px solid rgba(255,255,255,.04)' }}>
-            <Save size={12} /><span>Guardar show</span>
-          </button>
-        </div>
-      </div>
-
-      {/* ═══════════════════════════════════════════════════════
-          PLAYER BAR — fixed bottom, right-half on desktop
-      ════════════════════════════════════════════════════════ */}
+      {/* ── PLAYER BAR — fixed, right half on desktop, full on mobile ── */}
       <AudioPlayer
         playlist={tracks}
         currentIndex={index}
@@ -250,79 +251,105 @@ export default function Home() {
         onIndexChange={i => { setIndex(i); setPlaying(true) }}
       />
 
-      {/* ── UPLOAD MODAL ── */}
-      {showUpload && (
-        <UploadModal onClose={() => setShowUpload(false)} onTracksAdded={handleTracksAdded} />
-      )}
+      {/* ── UPLOAD ── */}
+      {showUpload && <UploadModal onClose={() => setShowUpload(false)} onTracksAdded={handleTracksAdded} />}
 
-      {/* ── SAVE SHOW MODAL ── */}
+      {/* ── SAVE SHOW ── */}
       {showSave && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={() => setShowSave(false)} />
-          <div className="relative w-full max-w-sm rounded-2xl p-6 fade-up"
-            style={{ background: '#0a0a0a', border: '1px solid rgba(192,192,192,0.1)' }}>
-            <h3 className="text-[15px] font-bold text-gray-100 mb-1">Guardar Set List</h3>
-            <p className="text-[11px] text-gray-600 mb-4">El orden actual de tracks se guardará como un show</p>
+        <div style={overlay} onClick={() => setShowSave(false)}>
+          <div style={modal} onClick={e => e.stopPropagation()}>
+            <h3 style={{ fontSize: 15, fontWeight: 700, color: '#e0e0e0', marginBottom: 4 }}>Guardar Set List</h3>
+            <p style={{ fontSize: 11, color: '#555', marginBottom: 16 }}>Guarda el orden actual como un show</p>
             <input
               autoFocus type="text" placeholder="Ej: Show Santiago, Ensayo Viernes…"
               value={showName} onChange={e => setShowName(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && saveShow()}
-              className="w-full px-4 py-3 rounded-xl text-[13px] text-gray-200 outline-none mb-4"
-              style={{ background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.08)' }}
+              style={inputStyle}
             />
-            <div className="flex gap-3">
-              <button onClick={() => setShowSave(false)}
-                className="flex-1 py-2.5 rounded-xl text-[13px] text-gray-500 hover:text-gray-200 hover:bg-white/5 transition-all">
-                Cancelar
-              </button>
-              <button onClick={saveShow} disabled={!showName.trim()}
-                className="flex-1 py-2.5 rounded-xl text-[13px] font-semibold disabled:opacity-40"
-                style={{ background: 'linear-gradient(135deg, #555, #999)', color: '#000' }}>
-                Guardar
-              </button>
+            <div style={{ display: 'flex', gap: 12 }}>
+              <button onClick={() => setShowSave(false)} style={{ ...btnGhost, flex: 1, justifyContent: 'center', padding: '10px' }}>Cancelar</button>
+              <button onClick={saveShow} disabled={!showName.trim()} style={{ ...btnSilver, flex: 1, justifyContent: 'center', padding: '10px', opacity: showName.trim() ? 1 : 0.4 }}>Guardar</button>
             </div>
           </div>
         </div>
       )}
 
-      {/* ── LOAD SHOW MODAL ── */}
+      {/* ── LOAD SHOW ── */}
       {showLoad && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={() => setShowLoad(false)} />
-          <div className="relative w-full max-w-sm rounded-2xl overflow-hidden fade-up"
-            style={{ background: '#0a0a0a', border: '1px solid rgba(192,192,192,0.1)' }}>
-            <div className="flex items-center justify-between px-5 py-4"
-              style={{ borderBottom: '1px solid rgba(255,255,255,.05)' }}>
-              <h3 className="text-[15px] font-bold text-gray-100">Mis Shows</h3>
-              <button onClick={() => setShowLoad(false)} className="text-gray-600 hover:text-gray-300 transition-colors">
-                <X size={16} />
-              </button>
+        <div style={overlay} onClick={() => setShowLoad(false)}>
+          <div style={{ ...modal, padding: 0, overflow: 'hidden' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid rgba(255,255,255,.05)' }}>
+              <h3 style={{ fontSize: 15, fontWeight: 700, color: '#e0e0e0' }}>Mis Shows</h3>
+              <button onClick={() => setShowLoad(false)} style={{ color: '#555', background: 'none', border: 'none', cursor: 'pointer' }}><X size={16} /></button>
             </div>
-            <div className="p-4 flex flex-col gap-2 max-h-72 overflow-y-auto">
+            <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 280, overflowY: 'auto' }}>
               {Object.keys(shows).map(name => (
-                <div key={name} className="flex items-center gap-2 px-3 py-3 rounded-xl group cursor-pointer"
-                  style={{ background: 'rgba(255,255,255,.03)', border: '1px solid rgba(255,255,255,.04)' }}
-                  onClick={() => loadShow(name)}>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[13px] font-semibold text-gray-300 group-hover:text-gray-100 transition-colors truncate">{name}</p>
-                    <p className="text-[10px] text-gray-700 mt-0.5">{shows[name].length} tracks</p>
+                <div key={name} onClick={() => loadShow(name)}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px', borderRadius: 12,
+                    background: 'rgba(255,255,255,.03)', border: '1px solid rgba(255,255,255,.04)', cursor: 'pointer' }}
+                  className="show-item">
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <p style={{ fontSize: 13, fontWeight: 600, color: '#ccc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</p>
+                    <p style={{ fontSize: 10, color: '#444', marginTop: 2 }}>{shows[name].length} tracks</p>
                   </div>
                   <button onClick={e => { e.stopPropagation(); delShow(name) }}
-                    className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-gray-700 hover:text-red-400 hover:bg-red-400/10 transition-all">
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#333', padding: 6, borderRadius: 8 }}
+                    className="del-btn">
                     <Trash2 size={13} />
                   </button>
                 </div>
               ))}
             </div>
-            <div className="px-4 pb-4">
-              <button onClick={() => setShowLoad(false)}
-                className="w-full py-2.5 rounded-xl text-[13px] text-gray-500 hover:text-gray-200 hover:bg-white/5 transition-all">
-                Cerrar
-              </button>
+            <div style={{ padding: '0 16px 16px' }}>
+              <button onClick={() => setShowLoad(false)} style={{ ...btnGhost, width: '100%', justifyContent: 'center', padding: '10px' }}>Cerrar</button>
             </div>
           </div>
         </div>
       )}
+
+      {/* ── Responsive styles ── */}
+      <style>{`
+        /* Desktop: show left panel, hide mobile elements */
+        @media (min-width: 1024px) {
+          .left-panel  { display: flex !important; height: 100%; }
+          .desktop-header { display: flex !important; }
+          .mobile-header  { display: none !important; }
+          .mobile-shows   { display: none !important; }
+          .track-scroll   { padding: 0 24px 120px !important; }
+        }
+        .show-item:hover { background: rgba(255,255,255,.06) !important; }
+        .del-btn:hover   { color: #f87171 !important; background: rgba(248,113,113,0.1) !important; }
+        @keyframes shimmer { 0%,100% { opacity:.4 } 50% { opacity:.8 } }
+      `}</style>
     </>
   )
+}
+
+// ── style tokens ──────────────────────────────────────────────────────────────
+const btnGhost: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 6,
+  padding: '6px 12px', borderRadius: 8, cursor: 'pointer',
+  background: 'rgba(255,255,255,.03)', border: '1px solid rgba(255,255,255,.04)',
+  color: '#666', fontSize: 11,
+}
+const btnSilver: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 6,
+  padding: '6px 14px', borderRadius: 8, cursor: 'pointer',
+  background: 'linear-gradient(135deg,#555,#999)', border: 'none',
+  color: '#000', fontSize: 12, fontWeight: 700,
+}
+const overlay: React.CSSProperties = {
+  position: 'fixed', inset: 0, zIndex: 100,
+  display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
+  background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(8px)',
+}
+const modal: React.CSSProperties = {
+  width: '100%', maxWidth: 400, borderRadius: 20, padding: 24,
+  background: '#0a0a0a', border: '1px solid rgba(192,192,192,0.1)',
+  position: 'relative',
+}
+const inputStyle: React.CSSProperties = {
+  width: '100%', padding: '12px 16px', borderRadius: 12, marginBottom: 16,
+  background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.08)',
+  color: '#e0e0e0', fontSize: 13, outline: 'none', boxSizing: 'border-box',
 }
