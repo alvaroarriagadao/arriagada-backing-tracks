@@ -44,5 +44,6 @@ next-env.d.ts
 # Upload scripts
 scripts/
 
-# Originales de las canciones (la versión publicada está en public/songs)
+# Originales de canciones y video (la versión publicada está en public/songs)
 /src/songs/
+/src/assets/*.mp4

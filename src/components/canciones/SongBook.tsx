@@ -8,6 +8,7 @@ import {
 import { SONGS } from '@/data/songs'
 import { formatTime } from '@/lib/format-time'
 import { applyOrder, readOrder, subscribeOrder, writeOrder } from '@/lib/song-order'
+import LogoLoop from './LogoLoop'
 import SongList from './SongList'
 import ScoreViewer from './ScoreViewer'
 import Waveform from './Waveform'
@@ -227,8 +228,9 @@ export default function SongBook() {
       onMouseDown={e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault() }}
     >
       <header className={css.header}>
-        <Image src="/songs/emblema.webp" alt="" width={480} height={376} priority className={css.emblem} />
-        <div>
+        <LogoLoop className={css.headerVideo} smallOnly />
+        <Image src="/songs/emblema.webp" alt="" width={460} height={330} priority className={css.emblem} />
+        <div className={css.headerText}>
           <h1>Alvaro Arriagada</h1>
           <p>Canciones para sacar</p>
         </div>

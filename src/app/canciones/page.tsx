@@ -11,7 +11,8 @@ export const metadata: Metadata = {
   metadataBase: new URL('https://arriagada-backing-tracks.vercel.app'),
   title,
   description,
-  openGraph: { title, description, type: 'website', locale: 'es_CL', url: '/canciones', images: ['/songs/logo-600.jpg'] },
+  openGraph: { title, description, type: 'website', locale: 'es_CL', url: '/canciones', images: [{ url: '/songs/compartir.jpg', width: 1200, height: 630 }] },
+  twitter: { card: 'summary_large_image' },
 }
 
 export default function CancionesPage() {
