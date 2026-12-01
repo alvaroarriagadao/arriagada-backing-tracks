@@ -1,15 +1,26 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
-import Image from 'next/image'
-import { Upload, ListMusic, Save, FolderOpen, X, Trash2 } from 'lucide-react'
+import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react'
+import { Jost } from 'next/font/google'
+import { Upload, Save, FolderOpen, X, Trash2 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { STATIC_TRACKS } from '@/data/tracks'
 import type { Track } from '@/types/track'
-import AudioPlayer from '@/components/AudioPlayer'
-import TrackList from '@/components/TrackList'
-import NowPlaying from '@/components/NowPlaying'
+import {
+  discard, forgetMissing, loadFirst, loadInOrder, readLoader, readLoaderServer, subscribeLoader,
+} from '@/lib/track-loader'
+import LogoLoop from '@/components/canciones/LogoLoop'
+import AudioPlayer from '@/components/player/AudioPlayer'
+import LoadingPanel from '@/components/player/LoadingPanel'
+import TrackList from '@/components/player/TrackList'
+import { useShowMode } from '@/components/player/use-show-mode'
+import css from '@/components/player/player.module.css'
 import UploadModal from '@/components/UploadModal'
+
+const jost = Jost({ subsets: ['latin'], weight: ['400', '500', '600'] })
+
+const VIDEO_ID = 'animacion'
+const NOTICE_MS = 5000
 
 // ── persistence ───────────────────────────────────────────────────────────────
 const ORDER_KEY  = 'aa-order'
@@ -39,6 +50,9 @@ export default function Home() {
   const [tracks, setTracks]         = useState<Track[]>(STATIC_TRACKS)
   const [index, setIndex]           = useState(0)
   const [playing, setPlaying]       = useState(false)
+  const [entered, setEntered]       = useState(false)
+  const [listOpen, setListOpen]     = useState(false)
+  const [notice, setNotice]         = useState<{ text: string } | null>(null)
   const [showUpload, setShowUpload] = useState(false)
   const [showSave, setShowSave]     = useState(false)
   const [showLoad, setShowLoad]     = useState(false)
@@ -46,48 +60,131 @@ export default function Home() {
   const [shows, setShows]           = useState<ShowMap>({})
   const [mounted, setMounted]       = useState(false)
 
+  const { items, sessionExpired } = useSyncExternalStore(subscribeLoader, readLoader, readLoaderServer)
+  const isReady = useCallback((track: Track | undefined) => !!track && !!readLoader().items[track.id]?.src, [])
+
+  const track      = tracks[index] ?? null
+  const firstHalf  = tracks.slice(0, Math.ceil(tracks.length / 2))
+  const readyCount = tracks.filter(t => items[t.id]?.status === 'ready').length
+  const allReady   = readyCount === tracks.length
+  const modalOpen  = showUpload || showSave || showLoad
+
+  // El reproductor se abre con la primera mitad lista y ya no se vuelve a cerrar.
+  if (mounted && !entered && firstHalf.every(t => items[t.id]?.status === 'ready')) setEntered(true)
+
+  const { show, hidden, toggle: toggleShow } = useShowMode(!playing || listOpen || modalOpen || !!notice)
+
+  // ── datos ──
+  const latest = useRef({ tracks, index })
+  useEffect(() => { latest.current = { tracks, index } }, [tracks, index])
+
   useEffect(() => {
-    let combined = [...STATIC_TRACKS]
+    // El set list sale de este equipo y no espera a la red.
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setTracks(loadOrder(STATIC_TRACKS))
+    setShows(loadShows())
+    setMounted(true)
+    /* eslint-enable react-hooks/set-state-in-effect */
+    void forgetMissing('/backingtracks/', STATIC_TRACKS.map(t => t.url))
+
     supabase.from('tracks').select('*').order('position').then(({ data }) => {
-      if (data?.length) {
-        const db: Track[] = data.map(r => ({
-          id: `db_${r.id}`, name: r.name, artist: '',
-          url: r.file_url, format: r.format as 'mp3' | 'wav',
-          source: 'uploaded' as const, storage_path: r.file_path,
-        }))
-        combined = [...combined, ...db]
-        setAllTracks(combined)
-      }
-      setTracks(loadOrder(combined))
-      setShows(loadShows())
-      setMounted(true)
+      if (!data?.length) return
+      const db: Track[] = data.map(r => ({
+        id: `db_${r.id}`, name: r.name, artist: '',
+        url: r.file_url, format: r.format as 'mp3' | 'wav',
+        source: 'uploaded' as const, storage_path: r.file_path,
+      }))
+      const combined = [...STATIC_TRACKS, ...db]
+      const next = loadOrder(combined)
+      const id = latest.current.tracks[latest.current.index]?.id
+      setAllTracks(combined)
+      setTracks(next)
+      setIndex(Math.max(0, next.findIndex(t => t.id === id)))
     })
   }, [])
 
-  const handlePlay    = useCallback((i: number) => { if (i === index) setPlaying(p => !p); else { setIndex(i); setPlaying(true) } }, [index])
-  const handleNext    = useCallback(() => { setIndex(i => (i + 1) % tracks.length); setPlaying(true) }, [tracks.length])
-  const handlePrev    = useCallback(() => { setIndex(i => (i - 1 + tracks.length) % tracks.length); setPlaying(true) }, [tracks.length])
-  const handleEnded   = useCallback(() => { setIndex(i => (i + 1) % tracks.length); setPlaying(true) }, [tracks.length])
+  // Primero la animación (pesa poco) y después las pistas en el orden del set list.
+  useEffect(() => {
+    if (!mounted) return
+    const size = window.matchMedia('(max-width: 1023px)').matches ? 720 : 1080
+    loadInOrder([
+      { id: VIDEO_ID, url: `/songs/video/rayos-${size}.mp4`, mime: 'video/mp4' },
+      ...tracks.map(t => ({ id: t.id, url: t.url, mime: t.format === 'wav' ? 'audio/wav' : 'audio/mpeg' })),
+    ])
+  }, [mounted, tracks])
 
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  // ── reproducción: solo suenan pistas completas ──
+  const waitFor = useCallback((t: Track) => {
+    loadFirst(t.id)
+    setNotice({ text: `${t.name} todavía no está lista. Ahora es la primera en cargar.` })
+  }, [])
+
+  const select = useCallback((i: number) => {
+    const t = tracks[i]
+    if (!t) return
+    if (isReady(t)) { setIndex(i); setPlaying(true); return }
+    // Si algo está sonando, no se corta.
+    if (!playing) setIndex(i)
+    waitFor(t)
+  }, [tracks, playing, isReady, waitFor])
+
+  const handlePlay = useCallback((i: number) => {
+    if (i === index && isReady(tracks[i])) setPlaying(p => !p)
+    else select(i)
+  }, [index, tracks, isReady, select])
+
+  const handlePlayPause = useCallback(() => handlePlay(index), [handlePlay, index])
+  const handleNext = useCallback(() => select((index + 1) % tracks.length), [select, index, tracks.length])
+  const handlePrev = useCallback(() => select((index - 1 + tracks.length) % tracks.length), [select, index, tracks.length])
+
+  const handleEnded = useCallback((shuffle: boolean) => {
+    const others = tracks.map((_, i) => i).filter(i => i !== index && isReady(tracks[i]))
+    const next = shuffle && others.length
+      ? others[Math.floor(Math.random() * others.length)]
+      : (index + 1) % tracks.length
+    if (next === index) { setPlaying(false); return }
+    setIndex(next)
+    if (!isReady(tracks[next])) {
+      // No parte sola cuando termine de cargar: en vivo, el play lo da el músico.
+      setPlaying(false)
+      waitFor(tracks[next])
+    }
+  }, [tracks, index, isReady, waitFor])
+
+  const handleBlocked = useCallback(() => setPlaying(false), [])
+  const handleBroken = useCallback(() => {
+    if (!track) return
+    setPlaying(false)
+    discard(track.id)
+    setNotice({ text: `No se pudo abrir ${track.name}. Revisa su estado en la lista.` })
+  }, [track])
+
+  // ── set list ──
   const handleReorder = useCallback((reordered: Track[]) => {
     const id = tracks[index]?.id
     setTracks(reordered); saveOrder(reordered)
     if (id) { const ni = reordered.findIndex(t => t.id === id); if (ni !== -1) setIndex(ni) }
   }, [tracks, index])
 
-  const handleDelete = useCallback(async (track: Track) => {
-    if (track.source === 'uploaded' && track.storage_path) {
-      await supabase.storage.from('backing-tracks').remove([track.storage_path])
-      await supabase.from('tracks').delete().eq('id', track.id.replace('db_', ''))
+  const handleDelete = useCallback(async (target: Track) => {
+    if (target.source === 'uploaded' && target.storage_path) {
+      await supabase.storage.from('backing-tracks').remove([target.storage_path])
+      await supabase.from('tracks').delete().eq('id', target.id.replace('db_', ''))
     }
-    const hidden = JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]') as string[]
-    localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden, track.id]))
-    const next = tracks.filter(t => t.id !== track.id)
-    const ri   = tracks.findIndex(t => t.id === track.id)
-    setTracks(next); saveOrder(next)
-    if (ri <= index && index > 0) setIndex(i => i - 1)
-    if (!next.length) setPlaying(false)
-  }, [tracks, index])
+    const hiddenIds = JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]') as string[]
+    localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hiddenIds, target.id]))
+    const next = tracks.filter(t => t.id !== target.id)
+    const ri   = tracks.findIndex(t => t.id === target.id)
+    const ni   = ri <= index && index > 0 ? index - 1 : index
+    setTracks(next); saveOrder(next); setIndex(ni)
+    if (!isReady(next[ni])) setPlaying(false)
+  }, [tracks, index, isReady])
 
   const handleTracksAdded = useCallback((added: Track[]) => {
     setAllTracks(prev => [...prev, ...added])
@@ -104,152 +201,85 @@ export default function Home() {
     const ids = shows[name]; const map = new Map(allTracks.map(t => [t.id, t]))
     const ord = ids.map(id => map.get(id)).filter(Boolean) as Track[]
     setTracks(ord); saveOrder(ord)
-    const ni = ord.findIndex(t => t.id === tracks[index]?.id)
-    setIndex(ni !== -1 ? ni : 0); setShowLoad(false)
+    const ni = Math.max(0, ord.findIndex(t => t.id === tracks[index]?.id))
+    setIndex(ni); setShowLoad(false)
+    if (!isReady(ord[ni])) setPlaying(false)
   }
   const delShow = (name: string) => { const u = { ...shows }; delete u[name]; setShows(u); saveShows(u) }
 
-  return (
-    <>
-      {/*
-        ════════════════════════════════════════════════════════
-        ROOT LAYOUT: flex row, full viewport height, no overflow
-        Left  50% → logo panel (flex item, not fixed)
-        Right 50% → flex column, header + scrollable tracks
-        ════════════════════════════════════════════════════════
-      */}
-      <div style={{ display: 'flex', height: '100dvh', overflow: 'hidden', background: '#050505' }}>
+  const handleToggleShow = useCallback(() => { setListOpen(false); toggleShow() }, [toggleShow])
+  const handleToggleList = useCallback(() => setListOpen(open => !open), [])
 
-        {/* ── LEFT 50% — logo panel, hidden on mobile ── */}
-        <div style={{
-          width: '50%', flexShrink: 0,
-          background: '#020202',
-          borderRight: '1px solid rgba(192,192,192,0.07)',
-          display: 'none',
-        }} className="left-panel">
-          <NowPlaying
-            track={tracks[index] ?? null}
-            isPlaying={playing}
-            totalTracks={tracks.length}
-            currentIndex={index}
-          />
+  return (
+    <div className={jost.className}>
+      <main
+        className={css.page}
+        data-view={!entered ? 'loading' : show ? 'show' : 'player'}
+        data-list={listOpen || undefined}
+        data-hidden={hidden || undefined}
+        // Con el mouse los botones no toman el foco, así la barra espaciadora siempre reproduce o pausa.
+        onMouseDown={e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault() }}
+      >
+        {/* La misma animación sirve para la carga, el reproductor y la pantalla completa. */}
+        <div className={css.stage} onDoubleClick={entered ? handleToggleShow : undefined}>
+          <LogoLoop className={css.video} src={items[VIDEO_ID]?.src ?? null} />
         </div>
 
-        {/* ── RIGHT 50% — header + track list (scrolls) ── */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {!entered && (
+          <LoadingPanel
+            tracks={firstHalf} totalTracks={tracks.length} items={items}
+            sessionExpired={sessionExpired} onEnter={() => setEntered(true)}
+          />
+        )}
 
-          {/* Mobile: compact sticky header */}
-          <div className="mobile-header" style={{
-            display: 'flex', alignItems: 'center', gap: 12,
-            padding: '12px 16px',
-            background: 'rgba(5,5,5,0.92)', backdropFilter: 'blur(20px)',
-            borderBottom: '1px solid rgba(255,255,255,0.05)',
-            flexShrink: 0,
-          }}>
-            <Image src="/logo.png" alt="AA" width={30} height={30} style={{ objectFit: 'contain' }} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <p style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.18em', color: '#ccc', textTransform: 'uppercase' }}>
-                Alvaro Arriagada
+        <section className={css.list} aria-label="Set list">
+          <header className={css.listHead}>
+            <div>
+              <h1>Set list</h1>
+              <p className={css.summary} data-ready={allReady || undefined} role="status">
+                {sessionExpired && !allReady
+                  ? <>Tu sesión venció. <a href="/entrar">Entra de nuevo</a> para cargar las que faltan.</>
+                  : allReady ? 'Todas listas. Puedes tocar sin internet si no cierras esta página.'
+                  : `${readyCount} de ${tracks.length} listas. Deja esta página abierta.`}
               </p>
-              {playing && tracks[index] && (
-                <p style={{ fontSize: 10, color: '#555', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {tracks[index].name}
-                </p>
-              )}
             </div>
-            <button onClick={() => setShowUpload(true)} style={{
-              display: 'flex', alignItems: 'center', gap: 6,
-              padding: '6px 12px', borderRadius: 8, border: 'none',
-              background: 'linear-gradient(135deg,#555,#999)', color: '#000',
-              fontSize: 11, fontWeight: 700, cursor: 'pointer',
-            }}>
-              <Upload size={11} /> Subir
-            </button>
-          </div>
-
-          {/* Desktop: header bar */}
-          <div className="desktop-header" style={{
-            display: 'none', alignItems: 'center', justifyContent: 'space-between',
-            padding: '12px 24px', flexShrink: 0,
-            background: 'rgba(5,5,5,0.92)', backdropFilter: 'blur(20px)',
-            borderBottom: '1px solid rgba(255,255,255,0.05)',
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6,
-              padding: '6px 12px', borderRadius: 8,
-              background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.04)',
-              fontSize: 11, color: '#555' }}>
-              <ListMusic size={11} /> <span>{tracks.length} tracks</span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div className={css.listTools}>
               {Object.keys(shows).length > 0 && (
-                <button onClick={() => setShowLoad(true)} style={btnGhost}>
-                  <FolderOpen size={12} /> <span>Shows</span>
-                </button>
+                <button type="button" onClick={() => setShowLoad(true)}><FolderOpen size={20} /> Shows</button>
               )}
-              <button onClick={() => setShowSave(true)} style={btnGhost}>
-                <Save size={12} /> <span>Guardar show</span>
-              </button>
-              <button onClick={() => setShowUpload(true)} style={btnSilver}>
-                <Upload size={12} /> <span>Subir</span>
-              </button>
+              <button type="button" onClick={() => setShowSave(true)}><Save size={20} /> Guardar show</button>
+              <button type="button" onClick={() => setShowUpload(true)}><Upload size={20} /> Subir</button>
             </div>
-          </div>
-
-          {/* Section label */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '16px 24px 12px', flexShrink: 0 }}>
-            <div style={{ flex: 1, height: 1, background: 'linear-gradient(to right, transparent, rgba(255,255,255,.06))' }} />
-            <span style={{ fontSize: 9, letterSpacing: '0.45em', color: '#2a2a2a', textTransform: 'uppercase' }}>Set List</span>
-            <div style={{ flex: 1, height: 1, background: 'linear-gradient(to left, transparent, rgba(255,255,255,.06))' }} />
-          </div>
-
-          {/* Track list — this div scrolls */}
-          <div style={{ flex: 1, overflowY: 'auto', padding: '0 16px 120px' }} className="track-scroll">
-            {mounted ? (
+          </header>
+          <div className={css.listScroll}>
+            {mounted && (
               <TrackList
-                tracks={tracks}
-                currentIndex={index}
-                isPlaying={playing}
-                onPlay={handlePlay}
-                onReorder={handleReorder}
-                onDelete={handleDelete}
+                tracks={tracks} currentIndex={index} isPlaying={playing} items={items}
+                onPlay={handlePlay} onReorder={handleReorder} onDelete={handleDelete}
               />
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {STATIC_TRACKS.map((_, i) => (
-                  <div key={i} style={{ height: 56, borderRadius: 12, background: 'rgba(255,255,255,.02)', animation: 'shimmer 1.2s ease-in-out infinite' }} />
-                ))}
-              </div>
             )}
           </div>
+        </section>
 
-          {/* Mobile: show buttons */}
-          <div className="mobile-shows" style={{
-            display: 'flex', gap: 8, padding: '8px 16px 12px', flexShrink: 0,
-          }}>
-            {Object.keys(shows).length > 0 && (
-              <button onClick={() => setShowLoad(true)} style={{ ...btnGhost, flex: 1, justifyContent: 'center' }}>
-                <FolderOpen size={12} /> <span>Cargar show</span>
-              </button>
-            )}
-            <button onClick={() => setShowSave(true)} style={{ ...btnGhost, flex: 1, justifyContent: 'center' }}>
-              <Save size={12} /> <span>Guardar show</span>
-            </button>
-          </div>
+        <AudioPlayer
+          track={track}
+          state={track ? items[track.id] : undefined}
+          isPlaying={playing}
+          show={show}
+          listOpen={listOpen}
+          hotkeys={entered && !modalOpen}
+          onPlayPause={handlePlayPause}
+          onNext={handleNext}
+          onPrev={handlePrev}
+          onEnded={handleEnded}
+          onBlocked={handleBlocked}
+          onBroken={handleBroken}
+          onToggleShow={handleToggleShow}
+          onToggleList={handleToggleList}
+        />
 
-        </div>{/* end right panel */}
-      </div>{/* end flex root */}
-
-      {/* ── PLAYER BAR — fixed, right half on desktop, full on mobile ── */}
-      <AudioPlayer
-        playlist={tracks}
-        currentIndex={index}
-        isPlaying={playing}
-        onPlayPause={() => setPlaying(p => !p)}
-        onNext={handleNext}
-        onPrev={handlePrev}
-        onEnded={handleEnded}
-        onIndexChange={i => { setIndex(i); setPlaying(true) }}
-      />
+        {notice && entered && <p className={css.notice} role="status">{notice.text}</p>}
+      </main>
 
       {/* ── UPLOAD ── */}
       {showUpload && <UploadModal onClose={() => setShowUpload(false)} onTracksAdded={handleTracksAdded} />}
@@ -258,8 +288,8 @@ export default function Home() {
       {showSave && (
         <div style={overlay} onClick={() => setShowSave(false)}>
           <div style={modal} onClick={e => e.stopPropagation()}>
-            <h3 style={{ fontSize: 15, fontWeight: 700, color: '#e0e0e0', marginBottom: 4 }}>Guardar Set List</h3>
-            <p style={{ fontSize: 11, color: '#555', marginBottom: 16 }}>Guarda el orden actual como un show</p>
+            <h3 style={{ fontSize: 24, fontWeight: 500, color: '#eceae6', marginBottom: 4 }}>Guardar Set List</h3>
+            <p style={{ fontSize: 17, color: '#a9b4c4', marginBottom: 16 }}>Guarda el orden actual como un show</p>
             <input
               autoFocus type="text" placeholder="Ej: Show Santiago, Ensayo Viernes…"
               value={showName} onChange={e => setShowName(e.target.value)}
@@ -279,8 +309,8 @@ export default function Home() {
         <div style={overlay} onClick={() => setShowLoad(false)}>
           <div style={{ ...modal, padding: 0, overflow: 'hidden' }} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid rgba(255,255,255,.05)' }}>
-              <h3 style={{ fontSize: 15, fontWeight: 700, color: '#e0e0e0' }}>Mis Shows</h3>
-              <button onClick={() => setShowLoad(false)} style={{ color: '#555', background: 'none', border: 'none', cursor: 'pointer' }}><X size={16} /></button>
+              <h3 style={{ fontSize: 24, fontWeight: 500, color: '#eceae6' }}>Mis Shows</h3>
+              <button onClick={() => setShowLoad(false)} style={{ color: '#a9b4c4', padding: 12, background: 'none', border: 'none', cursor: 'pointer' }} aria-label="Cerrar"><X size={22} /></button>
             </div>
             <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 280, overflowY: 'auto' }}>
               {Object.keys(shows).map(name => (
@@ -289,11 +319,11 @@ export default function Home() {
                     background: 'rgba(255,255,255,.03)', border: '1px solid rgba(255,255,255,.04)', cursor: 'pointer' }}
                   className="show-item">
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <p style={{ fontSize: 13, fontWeight: 600, color: '#ccc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</p>
-                    <p style={{ fontSize: 10, color: '#444', marginTop: 2 }}>{shows[name].length} tracks</p>
+                    <p style={{ fontSize: 19, fontWeight: 500, color: '#eceae6', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</p>
+                    <p style={{ fontSize: 16, color: '#a9b4c4', marginTop: 2 }}>{shows[name].length} pistas</p>
                   </div>
                   <button onClick={e => { e.stopPropagation(); delShow(name) }}
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#333', padding: 6, borderRadius: 8 }}
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8290a5', padding: 14, borderRadius: 8 }}
                     className="del-btn">
                     <Trash2 size={13} />
                   </button>
@@ -307,36 +337,26 @@ export default function Home() {
         </div>
       )}
 
-      {/* ── Responsive styles ── */}
       <style>{`
-        /* Desktop: show left panel, hide mobile elements */
-        @media (min-width: 1024px) {
-          .left-panel  { display: flex !important; height: 100%; }
-          .desktop-header { display: flex !important; }
-          .mobile-header  { display: none !important; }
-          .mobile-shows   { display: none !important; }
-          .track-scroll   { padding: 0 24px 120px !important; }
-        }
         .show-item:hover { background: rgba(255,255,255,.06) !important; }
         .del-btn:hover   { color: #f87171 !important; background: rgba(248,113,113,0.1) !important; }
-        @keyframes shimmer { 0%,100% { opacity:.4 } 50% { opacity:.8 } }
       `}</style>
-    </>
+    </div>
   )
 }
 
 // ── style tokens ──────────────────────────────────────────────────────────────
 const btnGhost: React.CSSProperties = {
   display: 'flex', alignItems: 'center', gap: 6,
-  padding: '6px 12px', borderRadius: 8, cursor: 'pointer',
+  padding: '6px 12px', minHeight: 48, borderRadius: 8, cursor: 'pointer',
   background: 'rgba(255,255,255,.03)', border: '1px solid rgba(255,255,255,.04)',
-  color: '#666', fontSize: 11,
+  color: '#c3ccd9', fontSize: 17,
 }
 const btnSilver: React.CSSProperties = {
   display: 'flex', alignItems: 'center', gap: 6,
-  padding: '6px 14px', borderRadius: 8, cursor: 'pointer',
-  background: 'linear-gradient(135deg,#555,#999)', border: 'none',
-  color: '#000', fontSize: 12, fontWeight: 700,
+  padding: '6px 14px', minHeight: 48, borderRadius: 8, cursor: 'pointer',
+  background: '#eceae6', border: 'none',
+  color: '#000', fontSize: 17, fontWeight: 600,
 }
 const overlay: React.CSSProperties = {
   position: 'fixed', inset: 0, zIndex: 100,
@@ -345,11 +365,11 @@ const overlay: React.CSSProperties = {
 }
 const modal: React.CSSProperties = {
   width: '100%', maxWidth: 400, borderRadius: 20, padding: 24,
-  background: '#0a0a0a', border: '1px solid rgba(192,192,192,0.1)',
+  background: '#121a26', border: '1px solid rgba(192,192,192,0.1)',
   position: 'relative',
 }
 const inputStyle: React.CSSProperties = {
   width: '100%', padding: '12px 16px', borderRadius: 12, marginBottom: 16,
   background: 'rgba(255,255,255,.04)', border: '1px solid rgba(255,255,255,.08)',
-  color: '#e0e0e0', fontSize: 13, outline: 'none', boxSizing: 'border-box',
+  color: '#e0e0e0', fontSize: 18, outline: 'none', boxSizing: 'border-box',
 }
