@@ -43,3 +43,6 @@ next-env.d.ts
 
 # Upload scripts
 scripts/
+
+# Originales de las canciones (la versión publicada está en public/songs)
+/src/songs/

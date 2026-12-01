@@ -1,0 +1,407 @@
+/*
+  Escenario negro, acero del logo y la partitura blanca como en un atril.
+  El ámbar aparece solo cuando hay algo de práctica activo: tempo cambiado o tramo A–B.
+*/
+.page {
+  --black: #000;
+  --raised: #1b1d21;
+  --raised-hover: #2a2d33;
+  --line: #34373e;
+  --steel: #a6aab2;
+  --light: #e6e8eb;
+  --lamp: #f2b544;
+
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(360px, 420px) minmax(0, 1fr);
+  grid-template-areas: 'header score' 'songs score' 'dock dock';
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--black);
+  color: var(--light);
+  font-size: 18px;
+  line-height: 1.3;
+}
+
+.page button,
+.page a {
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.page button:disabled { opacity: .35; cursor: default; }
+.page :focus-visible { outline: 3px solid var(--lamp); outline-offset: 2px; }
+
+/* ── Encabezado ── */
+.header {
+  grid-area: header;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 22px 24px 18px;
+}
+.emblem { width: 92px; height: auto; mix-blend-mode: screen; }
+.header h1 { font-size: 27px; font-weight: 500; line-height: 1.1; }
+.header p { margin-top: 4px; color: var(--steel); }
+
+.tabs { display: none; }
+
+/* ── Canciones ── */
+.left { grid-area: songs; overflow-y: auto; padding: 4px 14px 20px; }
+.songs { list-style: none; }
+
+.song {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border-radius: 12px;
+  background: var(--black);
+}
+.song:hover { background: var(--raised); }
+.song[data-active] { background: var(--raised-hover); }
+.song[data-dragging] { z-index: 2; background: var(--raised-hover); box-shadow: 0 10px 30px #000; }
+
+.page .songMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 76px;
+  padding: 10px 4px 10px 12px;
+  border-radius: 12px;
+  text-align: left;
+}
+.songIcon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--raised-hover);
+  color: var(--light);
+}
+.song[data-active] .songIcon { background: var(--light); color: var(--black); }
+.songText { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.songName { font-size: 22px; font-weight: 500; }
+.songVersion { color: var(--steel); }
+.songMeta {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  color: var(--steel);
+  font-variant-numeric: tabular-nums;
+}
+.songDocs { font-size: 15px; }
+
+.page .grip {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  color: #7d818a;
+  cursor: grab;
+  touch-action: none;
+  border-radius: 12px;
+}
+.page .grip:hover { color: var(--light); }
+.page .grip:active { cursor: grabbing; }
+
+.page .reset {
+  margin: 12px 12px 0;
+  padding: 10px 0;
+  color: var(--steel);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.page .reset:hover { color: var(--light); }
+
+/* ── Partituras ── */
+.right { grid-area: score; min-width: 0; min-height: 0; background: #2c2f35; }
+.score { display: flex; flex-direction: column; height: 100%; }
+.scoreBar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 12px 18px;
+  background: var(--raised);
+}
+.scoreTabs, .scoreTools { display: flex; gap: 6px; }
+.scoreTabs button {
+  min-height: 48px;
+  padding: 0 18px;
+  border-radius: 10px;
+  color: var(--steel);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.scoreTabs button:hover { color: var(--light); }
+.scoreTabs button[aria-pressed='true'] { background: #fff; color: #000; }
+.scoreDetail { flex: 1; min-width: 0; color: var(--steel); font-size: 16px; }
+.scoreTools button, .scoreTools a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 10px;
+}
+.scoreTools button:hover:not(:disabled), .scoreTools a:hover { background: var(--raised-hover); }
+
+.pages { flex: 1; min-height: 0; overflow: auto; padding: 20px; -webkit-overflow-scrolling: touch; }
+/* El foco va por dentro: el área ocupa todo el panel */
+.page .pages:focus-visible { outline-offset: -3px; }
+.pages img {
+  display: block;
+  width: calc(min(100%, 1000px) * var(--zoom));
+  max-width: none;
+  height: auto;
+  margin: 0 auto 16px;
+  background: #fff;
+}
+
+.noScore {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  padding: 32px;
+  text-align: center;
+  color: var(--steel);
+}
+.page .noScore button {
+  min-height: 52px;
+  margin-top: 10px;
+  padding: 0 22px;
+  border-radius: 10px;
+  background: #fff;
+  color: #000;
+  font-weight: 500;
+}
+.noScore p:first-child { color: var(--light); font-size: 24px; font-weight: 500; }
+
+/* ── Reproductor ── */
+.dock {
+  grid-area: dock;
+  padding: 14px 24px calc(14px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--black);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.now { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.nowTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nowTitle strong { font-size: 22px; font-weight: 500; }
+.nowTitle span { margin-left: 10px; color: var(--steel); }
+.clock { flex: none; color: var(--steel); font-variant-numeric: tabular-nums; }
+.clock strong { font-size: 28px; font-weight: 500; color: var(--light); }
+.error { color: var(--lamp); font-size: 16px; }
+
+.waveWrap { margin-top: 8px; }
+.wave { position: relative; height: 84px; cursor: pointer; touch-action: none; border-radius: 4px; }
+.waveCanvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.waveHead, .waveGhost {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 3px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: #fff;
+  pointer-events: none;
+}
+.waveGhost { background: var(--steel); opacity: .6; }
+.waveMark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding: 0 4px;
+  transform: translateX(-100%);
+  border-right: 2px solid var(--lamp);
+  color: var(--lamp);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.1;
+  text-shadow: 0 0 4px #000, 0 0 4px #000;
+  pointer-events: none;
+}
+.waveMarkEnd { transform: none; border-right: 0; border-left: 2px solid var(--lamp); }
+.waveBubble {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  padding: 3px 12px;
+  border-radius: 8px;
+  background: #fff;
+  color: #000;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.ticks { position: relative; height: 22px; margin-top: 5px; color: var(--steel); font-size: 14px; }
+.ticks span { position: absolute; transform: translateX(-50%); font-variant-numeric: tabular-nums; }
+.ticks span[data-first] { transform: none; }
+
+.controls {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 16px;
+  margin-top: 6px;
+}
+
+.tempo {
+  justify-self: start;
+  display: flex;
+  border-radius: 12px;
+  background: var(--raised);
+}
+.tempo button { display: grid; place-items: center; min-width: 52px; min-height: 56px; border-radius: 12px; }
+.tempo button:hover:not(:disabled) { background: var(--raised-hover); }
+.page .tempoValue { min-width: 84px; }
+.tempoValue span, .loop button span { color: var(--steel); font-size: 14px; line-height: 1.1; }
+.tempoValue strong, .loop button strong {
+  font-size: 21px;
+  font-weight: 500;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.tempo[data-on] .tempoValue strong, .loop button[data-on] strong { color: var(--lamp); }
+
+.transport { display: flex; align-items: center; gap: 6px; }
+.transport button {
+  display: grid;
+  place-items: center;
+  min-width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  font-size: 21px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.transport button:hover { background: var(--raised-hover); }
+.page .play {
+  width: 72px;
+  height: 72px;
+  margin: 0 8px;
+  border-radius: 50%;
+  background: var(--light);
+  color: var(--black);
+}
+.page .play:hover { background: #fff; }
+.page .play[data-loading] { animation: loading 1s ease-in-out infinite alternate; }
+@keyframes loading { to { opacity: .45; } }
+
+.extras { justify-self: end; display: flex; align-items: center; gap: 6px; }
+.loop { display: flex; border-radius: 12px; background: var(--raised); }
+.loop button { display: grid; place-items: center; align-content: center; min-width: 64px; min-height: 56px; border-radius: 12px; }
+.loop button:hover:not(:disabled) { background: var(--raised-hover); }
+.page .loopClear { min-width: 44px; }
+.page .toggle, .volume button {
+  display: grid;
+  place-items: center;
+  min-width: 48px;
+  height: 56px;
+  border-radius: 12px;
+  color: var(--steel);
+}
+.page .toggle:hover, .volume button:hover { background: var(--raised-hover); }
+.page .toggle[aria-pressed='true'] { background: var(--light); color: var(--black); }
+.volume { display: flex; align-items: center; }
+.volume input { width: 90px; }
+
+@media (max-width: 1240px) {
+  .wideOnly { display: none !important; }
+}
+
+/* ── Tablet vertical y celular: una sección a la vez ── */
+@media (max-width: 1023px) {
+  .page {
+    grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr);
+    grid-template-areas: 'header' 'tabs' 'main' 'dock';
+  }
+  .header { gap: 12px; padding: 12px 16px 8px; }
+  .emblem { width: 56px; }
+  .header h1 { font-size: 22px; }
+  .header p { margin-top: 0; font-size: 16px; }
+
+  .tabs { grid-area: tabs; display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); }
+  .tabs button { min-height: 50px; color: var(--steel); font-size: 19px; font-weight: 500; border-bottom: 3px solid transparent; }
+  .tabs button[aria-pressed='true'] { color: var(--light); border-bottom-color: var(--light); }
+
+  .left, .right { grid-area: main; }
+  .left { padding: 8px 8px 16px; }
+  .page[data-tab='songs'] .right, .page[data-tab='score'] .left { display: none; }
+
+  .scoreBar { gap: 8px; padding: 6px 8px; justify-content: space-between; }
+  .scoreDetail { display: none; }
+  .scoreTabs, .scoreTools { gap: 2px; }
+  .scoreTabs button { padding: 0 12px; }
+  .scoreTools button, .scoreTools a { min-width: 44px; padding: 0 8px; }
+  .scoreTools a span { display: none; }
+  .pages { padding: 8px; }
+  .pages img { margin-bottom: 8px; }
+
+  .dock { padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+  .nowTitle strong { font-size: 19px; }
+  .nowTitle span { margin-left: 8px; font-size: 16px; }
+  .clock strong { font-size: 24px; }
+  .waveWrap { margin-top: 4px; }
+  .wave { height: 64px; }
+
+  .controls { grid-template: auto auto / auto 1fr; gap: 8px; margin-top: 2px; }
+  .transport { grid-column: 1 / -1; grid-row: 1; gap: 0; justify-content: space-between; }
+  .transport button { flex: 1; min-width: 0; height: 52px; font-size: 20px; }
+  .page .play { flex: 0 0 64px; height: 64px; margin: 0 4px; }
+  .tempo button { min-width: 40px; min-height: 50px; }
+  .page .tempoValue { min-width: 58px; }
+  .extras { gap: 2px; }
+  .loop button { min-width: 56px; min-height: 50px; }
+  .loop button strong { font-size: 19px; }
+  .page .loopClear { min-width: 34px; }
+  .page .toggle { min-width: 40px; height: 50px; }
+}
+
+/* Celular angosto: el botón de repetir cede espacio mientras hay un tramo marcado */
+@media (max-width: 400px) {
+  .page .loop:has(.loopClear) + .toggle { display: none; }
+}
+@media (max-width: 360px) {
+  .scoreTabs button { padding: 0 8px; font-size: 16px; }
+  .scoreTools button, .scoreTools a { min-width: 40px; padding: 0 4px; }
+}
+
+/* ── Celular acostado: reproductor compacto para dejar ver la partitura ── */
+@media (max-height: 520px) and (max-width: 1023px) {
+  .page {
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+    grid-template-areas: 'tabs' 'main' 'dock';
+  }
+  .header, .ticks, .now { display: none; }
+  .tabs button { min-height: 38px; font-size: 17px; }
+  .scoreBar { padding: 3px 8px; }
+  .scoreTabs button, .scoreTools button, .scoreTools a { min-height: 38px; }
+  .dock { padding-top: 6px; padding-bottom: 4px; }
+  .wave { height: 36px; }
+  .controls { grid-template: auto / auto 1fr auto; gap: 8px; margin-top: 6px; }
+  .transport { grid-column: 2; grid-row: 1; justify-content: center; }
+  .transport button, .tempo button, .loop button { min-height: 44px; height: 44px; }
+  .page .play { flex-basis: 46px; height: 46px; }
+  .page .toggle { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page .play[data-loading] { animation: none; opacity: .6; }
+}
