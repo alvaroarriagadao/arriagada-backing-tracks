@@ -139,10 +139,16 @@ export class DeviceLink<Out, In> {
         if (result.doc) this.receive(result.doc, false, fresh)
       } else {
         if (write) this.dirty = true
-        if (result.error !== 'network') { this.options.onDenied(result.error); return }
+        // Sin permiso no se sigue intentando, salvo que el canal directo funcione: aunque
+        // el permiso venza en pleno show, el celular no pierde el control.
+        if (result.error !== 'network' && !this.isDirect()) {
+          this.stop() // también detiene los avisos de estado, que taparían este resultado
+          this.options.onDenied(result.error)
+          return
+        }
       }
       this.updateStatus()
-      if ('error' in result) await this.pause(1500)
+      if ('error' in result) await this.pause(this.isDirect() ? this.pace().read : 1500)
       else if (!this.urgent) await this.pause(this.pace().read)
     }
   }
