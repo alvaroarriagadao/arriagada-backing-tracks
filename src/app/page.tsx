@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react'
 import { Jost } from 'next/font/google'
-import { Upload, Save, FolderOpen, X, Trash2, Smartphone, Maximize, Minimize } from 'lucide-react'
+import { Upload, Save, FolderOpen, X, Trash2, Smartphone, Maximize, Minimize, ChevronLeft, ChevronRight } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { STATIC_TRACKS } from '@/data/tracks'
 import type { Track } from '@/types/track'
@@ -17,6 +17,7 @@ import PairDialog from '@/components/player/PairDialog'
 import TrackList from '@/components/player/TrackList'
 import { useAudio } from '@/components/player/use-audio'
 import { useControlHost } from '@/components/player/use-control-host'
+import { useSlide } from '@/components/player/use-slide'
 import { useShowMode } from '@/components/player/use-show-mode'
 import css from '@/components/player/player.module.css'
 import UploadModal from '@/components/UploadModal'
@@ -70,6 +71,7 @@ export default function Home() {
   const [playing, setPlaying]       = useState(false)
   const [blocked, setBlocked]       = useState(false)
   const [entered, setEntered]       = useState(false)
+  const [closed, setClosed]         = useState(false) // lista deslizada fuera de la pantalla
   const [notice, setNotice]         = useState<{ text: string } | null>(null)
   const [showPair, setShowPair]     = useState(false)
   const [showUpload, setShowUpload] = useState(false)
@@ -93,7 +95,12 @@ export default function Home() {
   // El reproductor se abre con la primera mitad lista y ya no se vuelve a cerrar.
   if (mounted && !entered && firstHalf.every(t => items[t.id]?.status === 'ready')) setEntered(true)
 
-  const { show, hidden, toggle: toggleShow } = useShowMode(modalOpen)
+  const { show, idle, toggle: toggleShow } = useShowMode(modalOpen || !closed)
+  const { page, panel, sliding, dragProps, onHandleClick } = useSlide(closed, setClosed)
+
+  // "Solo animación" desliza la lista hacia afuera; al salir, la lista vuelve.
+  const [wasShow, setWasShow] = useState(show)
+  if (show !== wasShow) { setWasShow(show); setClosed(show) }
 
   // Siempre al día, también si llegan varias órdenes juntas desde el celular.
   const latest = useRef<{ tracks: Track[]; currentId: string | null; playing: boolean }>({ tracks, currentId, playing })
@@ -270,7 +277,7 @@ export default function Home() {
   const statuses = tracks.map(t => items[t.id]?.status).join()
   useEffect(() => { touch() }, [touch, tracks, currentId, playing, duration, needsClick, statuses])
 
-  // ── teclado: espacio para play o pausa, F para dejar solo la animación ──
+  // ── teclado: espacio para play o pausa, F para solo animación, L para la lista ──
   useEffect(() => {
     if (!entered || modalOpen) return
     const onKey = (e: KeyboardEvent) => {
@@ -279,6 +286,7 @@ export default function Home() {
       if (target.closest('input, [aria-roledescription]')) return
       if (e.key === ' ' && !target.closest('button, a')) handlePlayPause()
       else if (e.key === 'f' || e.key === 'F') toggleShow()
+      else if (e.key === 'l' || e.key === 'L') setClosed(c => !c)
       else return
       e.preventDefault()
     }
@@ -289,9 +297,12 @@ export default function Home() {
   return (
     <div className={jost.className}>
       <main
+        ref={page}
         className={css.page}
         data-view={!entered ? 'loading' : show ? 'show' : 'player'}
-        data-hidden={hidden || undefined}
+        data-closed={closed || undefined}
+        data-sliding={sliding || undefined}
+        data-idle={idle || undefined}
         // Con el mouse los botones no toman el foco, así la barra espaciadora siempre reproduce o pausa.
         onMouseDown={e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault() }}
       >
@@ -302,13 +313,22 @@ export default function Home() {
 
         {!entered && (
           <LoadingPanel
-            tracks={firstHalf} totalTracks={tracks.length} items={items}
+            tracks={firstHalf} items={items}
             sessionExpired={sessionExpired} onEnter={() => setEntered(true)}
           />
         )}
 
-        <div className={css.panel}>
-          <header className={css.listHead}>
+        <button
+          type="button" className={css.handle} onClick={onHandleClick} {...dragProps}
+          aria-expanded={!closed} aria-controls="set-list"
+          aria-label={closed ? 'Mostrar la lista' : 'Esconder la lista'}
+          title={closed ? 'Mostrar la lista (tecla L)' : 'Esconder la lista (tecla L)'}
+        >
+          {closed ? <ChevronLeft size={30} /> : <ChevronRight size={30} />}
+        </button>
+
+        <div id="set-list" ref={panel} className={css.panel} inert={closed && !sliding}>
+          <header className={css.listHead} {...dragProps}>
             <h1>Set list</h1>
             <p className={css.summary} data-ready={allReady || undefined} role="status">
               {sessionExpired && !allReady

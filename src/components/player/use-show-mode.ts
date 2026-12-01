@@ -4,8 +4,9 @@ import { useWakeLock } from './use-wake-lock'
 const HIDE_MS = 4000
 
 // Pantalla completa para tocar: queda solo la animación y la pantalla no se apaga.
-// La lista se esconde sola y vuelve al mover el mouse, tocar la pantalla o usar una tecla.
-export function useShowMode(keepList: boolean) {
+// El mouse y la pestaña de la lista se esconden solos y vuelven al mover el mouse, tocar la
+// pantalla o usar una tecla. La lista no: solo se mueve cuando el músico la desliza.
+export function useShowMode(keepVisible: boolean) {
   const [show, setShow] = useState(false)
   const [idle, setIdle] = useState(false)
 
@@ -34,7 +35,7 @@ export function useShowMode(keepList: boolean) {
   }, [show])
 
   useEffect(() => {
-    if (!show || keepList) return
+    if (!show || keepVisible) return
     let timer: ReturnType<typeof setTimeout>
     let asleep = false
     const onUse = (e?: Event) => {
@@ -54,9 +55,9 @@ export function useShowMode(keepList: boolean) {
       clearTimeout(timer)
       events.forEach(name => window.removeEventListener(name, onUse))
     }
-  }, [show, keepList])
+  }, [show, keepVisible])
 
   useWakeLock(show)
 
-  return { show, hidden: show && idle && !keepList, toggle }
+  return { show, idle: show && idle && !keepVisible, toggle }
 }
