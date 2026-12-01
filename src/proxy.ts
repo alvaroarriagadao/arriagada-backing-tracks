@@ -1,9 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { SESSION_COOKIE, isSessionValid } from '@/lib/session'
 
-// Todo es privado salvo estas listas: la página para los músicos, sus archivos, el login
-// y los archivos internos de Next (código, estilos y fuentes).
-const PUBLIC_PATHS = new Set(['/canciones', '/entrar', '/api/entrar', '/logo.png', '/favicon.ico', '/_next/image'])
+// Todo es privado salvo estas listas: la página para los músicos, sus archivos, el login,
+// los archivos internos de Next (código, estilos y fuentes) y el control del celular, que
+// no muestra nada ni puede dar órdenes sin vincularse antes (ver api/control/remote).
+const PUBLIC_PATHS = new Set([
+  '/canciones', '/entrar', '/api/entrar', '/control', '/api/control/remote',
+  '/logo.png', '/favicon.ico', '/_next/image',
+])
 const PUBLIC_FOLDERS = ['/songs/', '/_next/static/']
 
 // Rutas codificadas o con una carpeta "..": Vercel puede resolverlas hacia otra carpeta,

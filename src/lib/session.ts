@@ -5,7 +5,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 export const SESSION_COOKIE = 'aa_sesion'
 export const SESSION_SECONDS = 60 * 60 * 24 * 30
 
-function hmac(value: string): Buffer | null {
+// El prefijo de cada valor (clave:, sesion:, control:) evita que una firma sirva para otra cosa.
+export function hmac(value: string): Buffer | null {
   const password = process.env.APP_PASSWORD
   const secret = process.env.SESSION_SECRET
   if (!password || !secret) return null

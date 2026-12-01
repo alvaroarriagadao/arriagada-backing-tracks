@@ -1,11 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { createLimiter } from '@/lib/attempts'
 import { SESSION_COOKIE, SESSION_SECONDS, createSession, isPasswordValid, isSessionValid } from '@/lib/session'
 
-// Límite de intentos por conexión. Vive en la memoria de cada servidor de Vercel:
-// frena a quien prueba claves, pero no reemplaza una contraseña difícil de adivinar.
-const MAX_FAILS = 8
-const WINDOW = 15 * 60 * 1000
-const fails = new Map<string, { count: number; until: number }>()
+const attempt = createLimiter(8, 15 * 60 * 1000)
 
 export function GET(request: NextRequest) {
   return NextResponse.json(
@@ -15,17 +12,8 @@ export function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const now = Date.now()
-  for (const [key, entry] of fails) if (entry.until <= now) fails.delete(key)
-
-  const ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'desconocida'
-  const entry = fails.get(ip) ?? { count: 0, until: now + WINDOW }
-  if (entry.count >= MAX_FAILS) {
-    return NextResponse.json({ ok: false }, { status: 429 })
-  }
-  // Se cuenta antes de revisar, para que los intentos simultáneos no se salten el límite.
-  entry.count++
-  fails.set(ip, entry)
+  const tries = attempt(request)
+  if (tries.blocked) return NextResponse.json({ ok: false }, { status: 429 })
 
   const body = await request.json().catch(() => null)
   const token = typeof body?.password === 'string' && isPasswordValid(body.password) ? createSession() : null
@@ -34,7 +22,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false }, { status: 401 })
   }
 
-  fails.delete(ip)
+  tries.clear()
   const response = NextResponse.json({ ok: true })
   response.cookies.set(SESSION_COOKIE, token, {
     httpOnly: true,

@@ -2,17 +2,21 @@
 
 import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react'
 import { Jost } from 'next/font/google'
-import { Upload, Save, FolderOpen, X, Trash2 } from 'lucide-react'
+import { Upload, Save, FolderOpen, X, Trash2, Smartphone, Maximize, Minimize } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { STATIC_TRACKS } from '@/data/tracks'
 import type { Track } from '@/types/track'
+import type { Action, PlayerState } from '@/lib/control-types'
 import {
   discard, forgetMissing, loadFirst, loadInOrder, readLoader, readLoaderServer, subscribeLoader,
 } from '@/lib/track-loader'
 import LogoLoop from '@/components/canciones/LogoLoop'
-import AudioPlayer from '@/components/player/AudioPlayer'
 import LoadingPanel from '@/components/player/LoadingPanel'
+import NowBar from '@/components/player/NowBar'
+import PairDialog from '@/components/player/PairDialog'
 import TrackList from '@/components/player/TrackList'
+import { useAudio } from '@/components/player/use-audio'
+import { useControlHost } from '@/components/player/use-control-host'
 import { useShowMode } from '@/components/player/use-show-mode'
 import css from '@/components/player/player.module.css'
 import UploadModal from '@/components/UploadModal'
@@ -21,6 +25,19 @@ const jost = Jost({ subsets: ['latin'], weight: ['400', '500', '600'] })
 
 const VIDEO_ID = 'animacion'
 const NOTICE_MS = 5000
+
+// El navegador no deja partir el sonido hasta que alguien haga clic en la página.
+// Sin esto, el primer play desde el celular no sonaría.
+const onFirstClick = (cb: () => void) => {
+  const later = () => setTimeout(cb, 0)
+  window.addEventListener('pointerup', later)
+  window.addEventListener('keyup', later)
+  return () => {
+    window.removeEventListener('pointerup', later)
+    window.removeEventListener('keyup', later)
+  }
+}
+const readNeedsClick = () => navigator.userActivation ? !navigator.userActivation.hasBeenActive : false
 
 // ── persistence ───────────────────────────────────────────────────────────────
 const ORDER_KEY  = 'aa-order'
@@ -48,11 +65,13 @@ function saveShows(s: ShowMap) { localStorage.setItem(SHOWS_KEY, JSON.stringify(
 export default function Home() {
   const [allTracks, setAllTracks]   = useState<Track[]>(STATIC_TRACKS)
   const [tracks, setTracks]         = useState<Track[]>(STATIC_TRACKS)
-  const [index, setIndex]           = useState(0)
+  // La canción actual se guarda por su ID: así no cambia al reordenar la lista.
+  const [pickedId, setPickedId]     = useState<string | null>(null)
   const [playing, setPlaying]       = useState(false)
+  const [blocked, setBlocked]       = useState(false)
   const [entered, setEntered]       = useState(false)
-  const [listOpen, setListOpen]     = useState(false)
   const [notice, setNotice]         = useState<{ text: string } | null>(null)
+  const [showPair, setShowPair]     = useState(false)
   const [showUpload, setShowUpload] = useState(false)
   const [showSave, setShowSave]     = useState(false)
   const [showLoad, setShowLoad]     = useState(false)
@@ -61,23 +80,26 @@ export default function Home() {
   const [mounted, setMounted]       = useState(false)
 
   const { items, sessionExpired } = useSyncExternalStore(subscribeLoader, readLoader, readLoaderServer)
-  const isReady = useCallback((track: Track | undefined) => !!track && !!readLoader().items[track.id]?.src, [])
+  const neverClicked = useSyncExternalStore(onFirstClick, readNeedsClick, () => false)
 
-  const track      = tracks[index] ?? null
+  const track      = tracks.find(t => t.id === pickedId) ?? tracks[0] ?? null
+  const currentId  = track?.id ?? null
   const firstHalf  = tracks.slice(0, Math.ceil(tracks.length / 2))
   const readyCount = tracks.filter(t => items[t.id]?.status === 'ready').length
   const allReady   = readyCount === tracks.length
-  const modalOpen  = showUpload || showSave || showLoad
+  const modalOpen  = showPair || showUpload || showSave || showLoad
+  const needsClick = blocked || neverClicked
 
   // El reproductor se abre con la primera mitad lista y ya no se vuelve a cerrar.
   if (mounted && !entered && firstHalf.every(t => items[t.id]?.status === 'ready')) setEntered(true)
 
-  const { show, hidden, toggle: toggleShow } = useShowMode(!playing || listOpen || modalOpen || !!notice)
+  const { show, hidden, toggle: toggleShow } = useShowMode(modalOpen)
+
+  // Siempre al día, también si llegan varias órdenes juntas desde el celular.
+  const latest = useRef<{ tracks: Track[]; currentId: string | null; playing: boolean }>({ tracks, currentId, playing })
+  useEffect(() => { latest.current = { tracks, currentId, playing } }, [tracks, currentId, playing])
 
   // ── datos ──
-  const latest = useRef({ tracks, index })
-  useEffect(() => { latest.current = { tracks, index } }, [tracks, index])
-
   useEffect(() => {
     // El set list sale de este equipo y no espera a la red.
     /* eslint-disable react-hooks/set-state-in-effect */
@@ -95,11 +117,9 @@ export default function Home() {
         source: 'uploaded' as const, storage_path: r.file_path,
       }))
       const combined = [...STATIC_TRACKS, ...db]
-      const next = loadOrder(combined)
-      const id = latest.current.tracks[latest.current.index]?.id
+      setPickedId(latest.current.currentId)
       setAllTracks(combined)
-      setTracks(next)
-      setIndex(Math.max(0, next.findIndex(t => t.id === id)))
+      setTracks(loadOrder(combined))
     })
   }, [])
 
@@ -120,77 +140,99 @@ export default function Home() {
   }, [notice])
 
   // ── reproducción: solo suenan pistas completas ──
-  const waitFor = useCallback((t: Track) => {
-    loadFirst(t.id)
-    setNotice({ text: `${t.name} todavía no está lista. Ahora es la primera en cargar.` })
+  const isReady = useCallback((id: string | null | undefined) => !!id && !!readLoader().items[id]?.src, [])
+  const setCurrent = useCallback((id: string | null, play: boolean) => {
+    latest.current = { ...latest.current, currentId: id, playing: play }
+    setPickedId(id)
+    setPlaying(play)
   }, [])
 
-  const select = useCallback((i: number) => {
-    const t = tracks[i]
-    if (!t) return
-    if (isReady(t)) { setIndex(i); setPlaying(true); return }
+  const waitFor = useCallback((id: string) => {
+    loadFirst(id)
+    const name = latest.current.tracks.find(t => t.id === id)?.name
+    setNotice({ text: `${name} todavía no está lista. Ahora es la primera en cargar.` })
+  }, [])
+
+  const play = useCallback((id: string) => {
+    const now = latest.current
+    if (!now.tracks.some(t => t.id === id)) return
+    if (isReady(id)) { setBlocked(false); setCurrent(id, true); return }
     // Si algo está sonando, no se corta.
-    if (!playing) setIndex(i)
-    waitFor(t)
-  }, [tracks, playing, isReady, waitFor])
+    if (!now.playing) setCurrent(id, false)
+    waitFor(id)
+  }, [isReady, setCurrent, waitFor])
 
-  const handlePlay = useCallback((i: number) => {
-    if (i === index && isReady(tracks[i])) setPlaying(p => !p)
-    else select(i)
-  }, [index, tracks, isReady, select])
+  const pause = useCallback(() => setCurrent(latest.current.currentId, false), [setCurrent])
 
-  const handlePlayPause = useCallback(() => handlePlay(index), [handlePlay, index])
-  const handleNext = useCallback(() => select((index + 1) % tracks.length), [select, index, tracks.length])
-  const handlePrev = useCallback(() => select((index - 1 + tracks.length) % tracks.length), [select, index, tracks.length])
+  const handlePlay = useCallback((id: string) => {
+    if (id === latest.current.currentId && latest.current.playing) pause()
+    else play(id)
+  }, [play, pause])
 
-  const handleEnded = useCallback((shuffle: boolean) => {
-    const others = tracks.map((_, i) => i).filter(i => i !== index && isReady(tracks[i]))
-    const next = shuffle && others.length
-      ? others[Math.floor(Math.random() * others.length)]
-      : (index + 1) % tracks.length
-    if (next === index) { setPlaying(false); return }
-    setIndex(next)
-    if (!isReady(tracks[next])) {
-      // No parte sola cuando termine de cargar: en vivo, el play lo da el músico.
-      setPlaying(false)
-      waitFor(tracks[next])
-    }
-  }, [tracks, index, isReady, waitFor])
+  const handlePlayPause = useCallback(() => {
+    if (latest.current.currentId) handlePlay(latest.current.currentId)
+  }, [handlePlay])
 
-  const handleBlocked = useCallback(() => setPlaying(false), [])
+  // Al terminar, queda elegida la siguiente, pero el play lo da el músico.
+  const handleEnded = useCallback(() => {
+    const { tracks: list, currentId: id } = latest.current
+    const next = list[(list.findIndex(t => t.id === id) + 1) % list.length]
+    setCurrent(next?.id ?? null, false)
+    if (next && !isReady(next.id)) loadFirst(next.id)
+  }, [isReady, setCurrent])
+
+  const handleBlocked = useCallback(() => {
+    setBlocked(true)
+    pause()
+    setNotice({ text: 'El navegador bloqueó el sonido. Haz un clic aquí y vuelve a dar play.' })
+  }, [pause])
+
   const handleBroken = useCallback(() => {
-    if (!track) return
-    setPlaying(false)
-    discard(track.id)
-    setNotice({ text: `No se pudo abrir ${track.name}. Revisa su estado en la lista.` })
-  }, [track])
+    const { tracks: list, currentId: id } = latest.current
+    if (!id) return
+    pause()
+    discard(id)
+    setNotice({ text: `No se pudo abrir ${list.find(t => t.id === id)?.name}. Revisa su estado en la lista.` })
+  }, [pause])
+
+  const { props: audioProps, time, duration, restart } = useAudio({
+    id: currentId, src: currentId ? items[currentId]?.src : undefined, playing,
+    onEnded: handleEnded, onBlocked: handleBlocked, onBroken: handleBroken,
+  })
 
   // ── set list ──
-  const handleReorder = useCallback((reordered: Track[]) => {
-    const id = tracks[index]?.id
-    setTracks(reordered); saveOrder(reordered)
-    if (id) { const ni = reordered.findIndex(t => t.id === id); if (ni !== -1) setIndex(ni) }
-  }, [tracks, index])
+  const changeTracks = useCallback((next: Track[]) => {
+    const id = latest.current.currentId
+    const keep = next.some(t => t.id === id) ? id : next[0]?.id ?? null
+    latest.current = { ...latest.current, tracks: next }
+    setTracks(next); saveOrder(next)
+    // Si la canción que sonaba ya no está en la lista, se detiene.
+    setCurrent(keep, keep === id && latest.current.playing)
+  }, [setCurrent])
 
-  const handleDelete = useCallback(async (target: Track) => {
+  const handleReorder = useCallback((ids: string[]) => {
+    const list = latest.current.tracks
+    const place = (t: Track) => { const i = ids.indexOf(t.id); return i < 0 ? ids.length : i }
+    changeTracks([...list].sort((a, b) => place(a) - place(b)))
+  }, [changeTracks])
+
+  const handleDelete = useCallback(async (id: string) => {
+    const target = latest.current.tracks.find(t => t.id === id)
+    if (!target) return
     if (target.source === 'uploaded' && target.storage_path) {
       await supabase.storage.from('backing-tracks').remove([target.storage_path])
-      await supabase.from('tracks').delete().eq('id', target.id.replace('db_', ''))
+      await supabase.from('tracks').delete().eq('id', id.replace('db_', ''))
     }
     const hiddenIds = JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]') as string[]
-    localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hiddenIds, target.id]))
-    const next = tracks.filter(t => t.id !== target.id)
-    const ri   = tracks.findIndex(t => t.id === target.id)
-    const ni   = ri <= index && index > 0 ? index - 1 : index
-    setTracks(next); saveOrder(next); setIndex(ni)
-    if (!isReady(next[ni])) setPlaying(false)
-  }, [tracks, index, isReady])
+    localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hiddenIds, id]))
+    changeTracks(latest.current.tracks.filter(t => t.id !== id))
+  }, [changeTracks])
 
   const handleTracksAdded = useCallback((added: Track[]) => {
     setAllTracks(prev => [...prev, ...added])
-    setTracks(prev => { const n = [...prev, ...added]; saveOrder(n); return n })
+    changeTracks([...latest.current.tracks, ...added])
     setShowUpload(false)
-  }, [])
+  }, [changeTracks])
 
   const saveShow = () => {
     if (!showName.trim()) return
@@ -198,30 +240,63 @@ export default function Home() {
     setShows(u); saveShows(u); setShowSave(false); setShowName('')
   }
   const loadShow = (name: string) => {
-    const ids = shows[name]; const map = new Map(allTracks.map(t => [t.id, t]))
-    const ord = ids.map(id => map.get(id)).filter(Boolean) as Track[]
-    setTracks(ord); saveOrder(ord)
-    const ni = Math.max(0, ord.findIndex(t => t.id === tracks[index]?.id))
-    setIndex(ni); setShowLoad(false)
-    if (!isReady(ord[ni])) setPlaying(false)
+    const map = new Map(allTracks.map(t => [t.id, t]))
+    changeTracks(shows[name].map(id => map.get(id)).filter(Boolean) as Track[])
+    setShowLoad(false)
   }
   const delShow = (name: string) => { const u = { ...shows }; delete u[name]; setShows(u); saveShows(u) }
 
-  const handleToggleShow = useCallback(() => { setListOpen(false); toggleShow() }, [toggleShow])
-  const handleToggleList = useCallback(() => setListOpen(open => !open), [])
+  // ── control desde el celular ──
+  const getState = useCallback((): PlayerState => ({
+    tracks: tracks.map(({ id, name, artist }) => ({ id, name, artist })),
+    items: Object.fromEntries(tracks.flatMap(t => {
+      const item = items[t.id]
+      return item ? [[t.id, { ...item, src: undefined }]] : []
+    })),
+    currentId, playing, time, duration, needsClick,
+  }), [tracks, items, currentId, playing, time, duration, needsClick])
+
+  const handleAction = useCallback((action: Action) => {
+    if (action.type === 'play') play(action.id)
+    else if (action.type === 'pause') pause()
+    else if (action.type === 'restart') restart()
+    else if (action.type === 'order' && Array.isArray(action.ids)) handleReorder(action.ids)
+  }, [play, pause, restart, handleReorder])
+
+  const control = useControlHost(getState, handleAction)
+  const phoneOn = control.status === 'direct' || control.status === 'internet'
+
+  const { touch } = control
+  const statuses = tracks.map(t => items[t.id]?.status).join()
+  useEffect(() => { touch() }, [touch, tracks, currentId, playing, duration, needsClick, statuses])
+
+  // ── teclado: espacio para play o pausa, F para dejar solo la animación ──
+  useEffect(() => {
+    if (!entered || modalOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target as HTMLElement
+      if (target.closest('input, [aria-roledescription]')) return
+      if (e.key === ' ' && !target.closest('button, a')) handlePlayPause()
+      else if (e.key === 'f' || e.key === 'F') toggleShow()
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [entered, modalOpen, handlePlayPause, toggleShow])
 
   return (
     <div className={jost.className}>
       <main
         className={css.page}
         data-view={!entered ? 'loading' : show ? 'show' : 'player'}
-        data-list={listOpen || undefined}
         data-hidden={hidden || undefined}
         // Con el mouse los botones no toman el foco, así la barra espaciadora siempre reproduce o pausa.
         onMouseDown={e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault() }}
       >
-        {/* La misma animación sirve para la carga, el reproductor y la pantalla completa. */}
-        <div className={css.stage} onDoubleClick={entered ? handleToggleShow : undefined}>
+        {/* La animación va siempre al fondo, detrás de todo. */}
+        <div className={css.stage} onDoubleClick={entered ? toggleShow : undefined}>
           <LogoLoop className={css.video} src={items[VIDEO_ID]?.src ?? null} />
         </div>
 
@@ -232,53 +307,58 @@ export default function Home() {
           />
         )}
 
-        <section className={css.list} aria-label="Set list">
+        <div className={css.panel}>
           <header className={css.listHead}>
-            <div>
-              <h1>Set list</h1>
-              <p className={css.summary} data-ready={allReady || undefined} role="status">
-                {sessionExpired && !allReady
-                  ? <>Tu sesión venció. <a href="/entrar">Entra de nuevo</a> para cargar las que faltan.</>
-                  : allReady ? 'Todas listas. Puedes tocar sin internet si no cierras esta página.'
-                  : `${readyCount} de ${tracks.length} listas. Deja esta página abierta.`}
-              </p>
-            </div>
+            <h1>Set list</h1>
+            <p className={css.summary} data-ready={allReady || undefined} role="status">
+              {sessionExpired && !allReady
+                ? <>Tu sesión venció. <a href="/entrar">Entra de nuevo</a> para cargar las que faltan.</>
+                : allReady ? 'Todas listas. No cierres esta página.'
+                : `${readyCount} de ${tracks.length} listas. Deja esta página abierta.`}
+            </p>
             <div className={css.listTools}>
+              <button type="button" onClick={() => setShowPair(true)} data-on={phoneOn || undefined} title={phoneOn ? 'Celular conectado' : 'Controlar con el celular'}>
+                <Smartphone size={20} /> Celular
+              </button>
+              <button type="button" onClick={toggleShow} title="Tecla F">
+                {show ? <Minimize size={20} /> : <Maximize size={20} />}
+                {show ? 'Salir' : 'Solo animación'}
+              </button>
               {Object.keys(shows).length > 0 && (
                 <button type="button" onClick={() => setShowLoad(true)}><FolderOpen size={20} /> Shows</button>
               )}
-              <button type="button" onClick={() => setShowSave(true)}><Save size={20} /> Guardar show</button>
+              <button type="button" onClick={() => setShowSave(true)} title="Guardar este orden como show"><Save size={20} /> Guardar</button>
               <button type="button" onClick={() => setShowUpload(true)}><Upload size={20} /> Subir</button>
             </div>
           </header>
           <div className={css.listScroll}>
             {mounted && (
               <TrackList
-                tracks={tracks} currentIndex={index} isPlaying={playing} items={items}
+                tracks={tracks} currentId={currentId} isPlaying={playing} items={items}
                 onPlay={handlePlay} onReorder={handleReorder} onDelete={handleDelete}
               />
             )}
           </div>
-        </section>
+          <NowBar
+            track={track} state={track ? items[track.id] : undefined}
+            isPlaying={playing} time={time} duration={duration}
+            onPlayPause={handlePlayPause} onRestart={restart}
+          />
+        </div>
 
-        <AudioPlayer
-          track={track}
-          state={track ? items[track.id] : undefined}
-          isPlaying={playing}
-          show={show}
-          listOpen={listOpen}
-          hotkeys={entered && !modalOpen}
-          onPlayPause={handlePlayPause}
-          onNext={handleNext}
-          onPrev={handlePrev}
-          onEnded={handleEnded}
-          onBlocked={handleBlocked}
-          onBroken={handleBroken}
-          onToggleShow={handleToggleShow}
-          onToggleList={handleToggleList}
-        />
+        <audio {...audioProps} />
 
-        {notice && entered && <p className={css.notice} role="status">{notice.text}</p>}
+        {entered && (notice
+          ? <p className={css.notice} role="status">{notice.text}</p>
+          : phoneOn && needsClick && <p className={css.notice} role="status">Haz un clic aquí para que el celular pueda activar el sonido.</p>
+        )}
+
+        {showPair && (
+          <PairDialog
+            status={control.status} createCode={control.createCode}
+            onDisconnect={control.disconnect} onClose={() => setShowPair(false)}
+          />
+        )}
       </main>
 
       {/* ── UPLOAD ── */}

@@ -11,17 +11,18 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 import { Check, Clock, GripVertical, Pause, Play, RotateCw, Trash2 } from 'lucide-react'
 import { percent, type LoadState } from '@/lib/track-loader'
-import type { Track } from '@/types/track'
+import type { ControlTrack as ListTrack } from '@/lib/control-types'
 import css from './player.module.css'
 
 interface ItemProps {
-  track: Track
+  track: ListTrack
   index: number
   active: boolean
   playing: boolean
+  disabled: boolean
   state: LoadState | undefined
-  onPlay: (i: number) => void
-  onDelete: (track: Track) => void
+  onPlay: (id: string) => void
+  onDelete?: (id: string) => void
 }
 
 function statusText(state: LoadState | undefined) {
@@ -34,8 +35,8 @@ function statusText(state: LoadState | undefined) {
   }
 }
 
-function SortableTrack({ track, index, active, playing, state, onPlay, onDelete }: ItemProps) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: track.id })
+function SortableTrack({ track, index, active, playing, disabled, state, onPlay, onDelete }: ItemProps) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: track.id, disabled })
   const status = state?.status ?? 'checking'
   const progress = percent(state)
 
@@ -48,11 +49,11 @@ function SortableTrack({ track, index, active, playing, state, onPlay, onDelete 
       data-status={status}
       data-dragging={isDragging || undefined}
     >
-      <button type="button" {...attributes} {...listeners} className={css.grip} aria-label={`Mover ${track.name}`}>
+      <button type="button" {...attributes} {...listeners} className={css.grip} disabled={disabled} aria-label={`Mover ${track.name}`}>
         <GripVertical size={22} />
       </button>
 
-      <button type="button" className={css.trackMain} onClick={() => onPlay(index)} aria-current={active || undefined}>
+      <button type="button" className={css.trackMain} disabled={disabled} onClick={() => onPlay(track.id)} aria-current={active || undefined}>
         <span className={css.badge} style={{ '--progress': `${progress}%` } as React.CSSProperties} aria-hidden>
           {status === 'ready' ? (playing ? <Pause size={22} fill="currentColor" /> : <Play size={22} fill="currentColor" />)
             : status === 'loading' ? <span className={css.badgeNumber}>{progress}</span>
@@ -69,24 +70,27 @@ function SortableTrack({ track, index, active, playing, state, onPlay, onDelete 
         </span>
       </button>
 
-      <button type="button" className={css.remove} onClick={() => onDelete(track)} aria-label={`Quitar ${track.name}`} title="Quitar pista">
-        <Trash2 size={18} />
-      </button>
+      {onDelete && (
+        <button type="button" className={css.remove} onClick={() => onDelete(track.id)} aria-label={`Quitar ${track.name}`} title="Quitar pista">
+          <Trash2 size={18} />
+        </button>
+      )}
     </li>
   )
 }
 
 interface Props {
-  tracks: Track[]
-  currentIndex: number
+  tracks: ListTrack[]
+  currentId: string | null
   isPlaying: boolean
   items: Readonly<Record<string, LoadState>>
-  onPlay: (i: number) => void
-  onReorder: (tracks: Track[]) => void
-  onDelete: (track: Track) => void
+  disabled?: boolean
+  onPlay: (id: string) => void
+  onReorder: (ids: string[]) => void
+  onDelete?: (id: string) => void
 }
 
-export default function TrackList({ tracks, currentIndex, isPlaying, items, onPlay, onReorder, onDelete }: Props) {
+export default function TrackList({ tracks, currentId, isPlaying, items, disabled = false, onPlay, onReorder, onDelete }: Props) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
@@ -97,7 +101,7 @@ export default function TrackList({ tracks, currentIndex, isPlaying, items, onPl
     if (!over || active.id === over.id) return
     const from = tracks.findIndex(t => t.id === active.id)
     const to   = tracks.findIndex(t => t.id === over.id)
-    onReorder(arrayMove(tracks, from, to))
+    onReorder(arrayMove(tracks, from, to).map(t => t.id))
   }, [tracks, onReorder])
 
   if (tracks.length === 0) return <p className={css.empty}>No hay pistas en el set list.</p>
@@ -109,8 +113,9 @@ export default function TrackList({ tracks, currentIndex, isPlaying, items, onPl
           {tracks.map((t, i) => (
             <SortableTrack
               key={t.id} track={t} index={i}
-              active={i === currentIndex}
-              playing={i === currentIndex && isPlaying}
+              active={t.id === currentId}
+              playing={t.id === currentId && isPlaying}
+              disabled={disabled}
               state={items[t.id]}
               onPlay={onPlay}
               onDelete={onDelete}

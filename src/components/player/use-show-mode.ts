@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useWakeLock } from './use-wake-lock'
 
 const HIDE_MS = 4000
 
-// Pantalla completa para tocar: la animación queda de fondo, la pantalla no se apaga
-// y los controles se esconden solos hasta que se mueve el mouse, se toca o se usa una tecla.
-export function useShowMode(keepControls: boolean) {
+// Pantalla completa para tocar: queda solo la animación y la pantalla no se apaga.
+// La lista se esconde sola y vuelve al mover el mouse, tocar la pantalla o usar una tecla.
+export function useShowMode(keepList: boolean) {
   const [show, setShow] = useState(false)
   const [idle, setIdle] = useState(false)
 
@@ -33,7 +34,7 @@ export function useShowMode(keepControls: boolean) {
   }, [show])
 
   useEffect(() => {
-    if (!show || keepControls) return
+    if (!show || keepList) return
     let timer: ReturnType<typeof setTimeout>
     let asleep = false
     const onUse = (e?: Event) => {
@@ -53,28 +54,9 @@ export function useShowMode(keepControls: boolean) {
       clearTimeout(timer)
       events.forEach(name => window.removeEventListener(name, onUse))
     }
-  }, [show, keepControls])
+  }, [show, keepList])
 
-  useEffect(() => {
-    if (!show || !('wakeLock' in navigator)) return
-    let lock: WakeLockSentinel | null = null
-    let closed = false
-    const request = async () => {
-      if (document.visibilityState !== 'visible') return
-      try {
-        const granted = await navigator.wakeLock.request('screen')
-        if (closed) void granted.release()
-        else lock = granted
-      } catch { /* batería baja o sin permiso */ }
-    }
-    void request()
-    document.addEventListener('visibilitychange', request)
-    return () => {
-      closed = true
-      document.removeEventListener('visibilitychange', request)
-      void lock?.release()
-    }
-  }, [show])
+  useWakeLock(show)
 
-  return { show, hidden: show && idle && !keepControls, toggle }
+  return { show, hidden: show && idle && !keepList, toggle }
 }
