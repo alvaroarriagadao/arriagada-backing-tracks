@@ -1,11 +1,12 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import dynamic from 'next/dynamic'
 import Image from 'next/image'
 import {
-  Minus, Pause, Play, Plus, Repeat1, Shuffle, SkipBack, SkipForward, Volume2, VolumeX, X,
+  Lock, Minus, Pause, Play, Plus, Repeat1, Shuffle, SkipBack, SkipForward, Volume2, VolumeX, X,
 } from 'lucide-react'
-import { SONGS } from '@/data/songs'
+import type { Song, SongDoc } from '@/data/songs'
 import { formatTime } from '@/lib/format-time'
 import { applyOrder, readOrder, subscribeOrder, writeOrder } from '@/lib/song-order'
 import LogoLoop from './LogoLoop'
@@ -13,6 +14,9 @@ import SongList from './SongList'
 import ScoreViewer from './ScoreViewer'
 import Waveform from './Waveform'
 import css from './canciones.module.css'
+
+// Se descarga solo al abrirlo: los músicos no lo necesitan
+const UploadPanel = dynamic(() => import('./UploadPanel'), { ssr: false })
 
 const MIN_RATE = 50
 const MAX_RATE = 150
@@ -22,14 +26,19 @@ const MIN_LOOP = 0.5 // segundos
 type Loop = { a: number | null; b: number | null }
 const NO_LOOP: Loop = { a: null, b: null }
 
-export default function SongBook() {
+interface Props {
+  catalog: Song[]
+  docs: SongDoc[]
+}
+
+export default function SongBook({ catalog, docs }: Props) {
   const audioRef = useRef<HTMLAudioElement>(null)
   const lastTime = useRef(0)
 
   const savedOrder = useSyncExternalStore(subscribeOrder, readOrder, () => '')
-  const songs = useMemo(() => applyOrder(SONGS, savedOrder), [savedOrder])
+  const songs = useMemo(() => applyOrder(catalog, savedOrder), [catalog, savedOrder])
 
-  const [currentId, setCurrentId] = useState(SONGS[0].id)
+  const [currentId, setCurrentId] = useState(catalog[0].id)
   const [playing, setPlaying] = useState(false)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -40,9 +49,10 @@ export default function SongBook() {
   const [shuffle, setShuffle] = useState(false)
   const [volume, setVolume] = useState(1)
   const [muted, setMuted] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const [tab, setTab] = useState<'songs' | 'score'>('songs')
 
-  const song = SONGS.find(s => s.id === currentId) ?? SONGS[0]
+  const song = catalog.find(s => s.id === currentId) ?? catalog[0]
   const { duration } = song
 
   const play = useCallback(() => {
@@ -75,7 +85,7 @@ export default function SongBook() {
 
   const start = useCallback((id: string) => {
     const audio = audioRef.current
-    const next = SONGS.find(s => s.id === id)
+    const next = catalog.find(s => s.id === id)
     if (!audio || !next) return
     lastTime.current = 0
     setCurrentId(id)
@@ -84,7 +94,7 @@ export default function SongBook() {
     setFailed(false)
     audio.src = next.url
     play()
-  }, [play])
+  }, [catalog, play])
 
   const pick = useCallback((id: string) => {
     if (id === currentId) toggle()
@@ -144,10 +154,21 @@ export default function SongBook() {
     else step(1)
   }
 
+  // Carga la primera canción y, si la que suena se borró de la página, vuelve a ella.
+  const { id: songId, url: songUrl } = song
   useEffect(() => {
     const audio = audioRef.current
-    if (audio && !audio.getAttribute('src')) audio.src = SONGS[0].url
-  }, [])
+    if (!audio || audio.getAttribute('src') === songUrl) return
+    const replaced = audio.hasAttribute('src')
+    audio.src = songUrl
+    if (replaced) {
+      lastTime.current = 0
+      setCurrentId(songId)
+      setTime(0)
+      setLoop(NO_LOOP)
+      setPlaying(false)
+    }
+  }, [songId, songUrl])
 
   useEffect(() => {
     if (!playing) return
@@ -201,7 +222,7 @@ export default function SongBook() {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
       const target = e.target as HTMLElement
-      if (target.closest('input')) return
+      if (target.closest('input, dialog')) return
       if (e.key === ' ') {
         if (target.closest('button, a')) return
         toggle()
@@ -242,16 +263,19 @@ export default function SongBook() {
       </nav>
 
       <section className={css.left} aria-label="Canciones">
-        <SongList songs={songs} currentId={currentId} playing={playing} onPick={pick} onReorder={writeOrder} />
+        <SongList songs={songs} docs={docs} currentId={currentId} playing={playing} onPick={pick} onReorder={writeOrder} />
         {savedOrder && (
           <button type="button" className={css.reset} onClick={() => writeOrder([])}>
             Volver al orden original
           </button>
         )}
+        <button type="button" className={css.add} onClick={() => setUploading(true)}>
+          <Lock size={18} /> Agregar canción o partitura
+        </button>
       </section>
 
       <main className={css.right}>
-        <ScoreViewer song={song} />
+        <ScoreViewer song={song} allDocs={docs} />
       </main>
 
       <footer className={css.dock} aria-label="Reproductor">
@@ -330,6 +354,8 @@ export default function SongBook() {
           </div>
         </div>
       </footer>
+
+      {uploading && <UploadPanel catalog={catalog} docs={docs} onClose={() => setUploading(false)} />}
 
       <audio
         ref={audioRef}

@@ -1,5 +1,7 @@
 import type { Metadata } from 'next'
 import { Jost } from 'next/font/google'
+import { DOCS, SONGS } from '@/data/songs'
+import { readUploads } from '@/lib/uploads'
 import SongBook from '@/components/canciones/SongBook'
 
 const jost = Jost({ subsets: ['latin'], weight: ['400', '500', '600'] })
@@ -15,10 +17,12 @@ export const metadata: Metadata = {
   twitter: { card: 'summary_large_image' },
 }
 
-export default function CancionesPage() {
+// Página estática: se vuelve a generar cada vez que se sube o se borra algo.
+export default async function CancionesPage() {
+  const uploads = await readUploads()
   return (
     <div className={jost.className}>
-      <SongBook />
+      <SongBook catalog={[...SONGS, ...uploads.songs]} docs={[...DOCS, ...uploads.docs]} />
     </div>
   )
 }

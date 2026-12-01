@@ -47,3 +47,4 @@ scripts/
 # Originales de canciones y video (la versión publicada está en public/songs)
 /src/songs/
 /src/assets/*.mp4
+.env*.local

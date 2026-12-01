@@ -9,18 +9,19 @@ import {
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { GripVertical, Pause, Play } from 'lucide-react'
-import type { Song } from '@/data/songs'
+import { docsFor, type Song, type SongDoc } from '@/data/songs'
 import { formatTime } from '@/lib/format-time'
 import css from './canciones.module.css'
 
 interface RowProps {
   song: Song
+  scores: number
   active: boolean
   playing: boolean
   onPick: (id: string) => void
 }
 
-function SongRow({ song, active, playing, onPick }: RowProps) {
+function SongRow({ song, scores, active, playing, onPick }: RowProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: song.id })
   const fullName = song.version ? `${song.name}, ${song.version}` : song.name
 
@@ -47,7 +48,9 @@ function SongRow({ song, active, playing, onPick }: RowProps) {
         </span>
         <span className={css.songMeta}>
           <span>{formatTime(song.duration)}</span>
-          {song.docs.length > 0 && <span className={css.songDocs}>{song.docs.length} partituras</span>}
+          {scores > 0 && (
+            <span className={css.songDocs}>{scores === 1 ? '1 partitura' : `${scores} partituras`}</span>
+          )}
         </span>
       </button>
       <button
@@ -66,13 +69,14 @@ function SongRow({ song, active, playing, onPick }: RowProps) {
 
 interface Props {
   songs: Song[]
+  docs: SongDoc[]
   currentId: string
   playing: boolean
   onPick: (id: string) => void
   onReorder: (ids: string[]) => void
 }
 
-function SongList({ songs, currentId, playing, onPick, onReorder }: Props) {
+function SongList({ songs, docs, currentId, playing, onPick, onReorder }: Props) {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -92,6 +96,7 @@ function SongList({ songs, currentId, playing, onPick, onReorder }: Props) {
             <SongRow
               key={song.id}
               song={song}
+              scores={docsFor(song.name, docs).length}
               active={song.id === currentId}
               playing={song.id === currentId && playing}
               onPick={onPick}

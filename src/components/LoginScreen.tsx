@@ -3,13 +3,8 @@
 import { useState, useRef, useEffect } from 'react'
 import Image from 'next/image'
 import { Eye, EyeOff, LogIn } from 'lucide-react'
-import { checkPassword, setSession } from '@/lib/auth'
 
-interface Props {
-  onAuth: () => void
-}
-
-export default function LoginScreen({ onAuth }: Props) {
+export default function LoginScreen() {
   const [pwd, setPwd]       = useState('')
   const [show, setShow]     = useState(false)
   const [error, setError]   = useState(false)
@@ -22,18 +17,21 @@ export default function LoginScreen({ onAuth }: Props) {
   const attempt = async () => {
     if (!pwd || loading) return
     setLoad(true)
-    await new Promise(r => setTimeout(r, 320)) // small delay feels intentional
+    const ok = await fetch('/api/entrar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: pwd }),
+    }).then(r => r.ok, () => false)
 
-    if (checkPassword(pwd)) {
-      setSession()
-      setError(false)
-      onAuth()
-    } else {
-      setError(true)
-      setShake(true)
-      setPwd('')
-      setTimeout(() => setShake(false), 500)
+    if (ok) {
+      // Carga completa, para que el servidor revise la sesión nueva
+      window.location.replace('/')
+      return
     }
+    setError(true)
+    setShake(true)
+    setPwd('')
+    setTimeout(() => setShake(false), 500)
     setLoad(false)
   }
 

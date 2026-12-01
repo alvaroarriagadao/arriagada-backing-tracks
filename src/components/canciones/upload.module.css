@@ -1,0 +1,62 @@
+.dialog {
+  width: min(480px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 20px 22px 22px;
+  overflow-y: auto;
+  border: 1px solid #34373e;
+  border-radius: 16px;
+  background: #1b1d21;
+  color: #e6e8eb;
+  font-size: 18px;
+}
+.dialog::backdrop { background: rgb(0 0 0 / .75); }
+
+.head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.head h2 { font-size: 24px; font-weight: 500; }
+.dialog .icon { display: grid; place-items: center; width: 48px; height: 48px; margin-right: -12px; border-radius: 10px; }
+.dialog .icon:hover { background: #2a2d33; }
+
+.kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 18px; padding: 4px; border-radius: 12px; background: #000; }
+.kinds button { min-height: 48px; border-radius: 9px; color: #a6aab2; font-weight: 500; }
+.kinds button[aria-pressed='true'] { background: #34373e; color: #fff; }
+
+.form { display: flex; flex-direction: column; gap: 16px; }
+.form label { display: flex; flex-direction: column; gap: 6px; font-weight: 500; }
+.form input, .form select {
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 14px;
+  border: 1px solid #5a5e67;
+  border-radius: 10px;
+  background: #000;
+  color: #fff;
+  font: inherit;
+  font-weight: 400;
+}
+.form input::placeholder { color: #8b8f98; }
+.form input[type='file']::file-selector-button {
+  margin-right: 12px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: #34373e;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.hint { color: #a6aab2; font-size: 16px; font-weight: 400; }
+
+.dialog .primary { min-height: 56px; border-radius: 12px; background: #fff; color: #000; font-size: 19px; font-weight: 600; }
+.status { margin-top: 14px; color: #e6e8eb; }
+.status:empty { display: none; }
+.status[data-error] { color: #f2b544; }
+
+.mine { margin-top: 22px; padding-top: 16px; border-top: 1px solid #34373e; }
+.mine h3 { font-size: 19px; font-weight: 500; }
+.mine ul { list-style: none; }
+.mine li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 52px; }
+.mine li > span:first-child { overflow-wrap: anywhere; }
+.dialog .mine button { min-height: 48px; padding: 0 10px; color: #a6aab2; text-decoration: underline; text-underline-offset: 4px; }
+.dialog .mine .danger { border-radius: 10px; background: #b3261e; color: #fff; text-decoration: none; }
+.confirm { display: flex; gap: 4px; }

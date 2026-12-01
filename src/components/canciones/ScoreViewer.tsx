@@ -2,14 +2,14 @@
 
 import { memo, useEffect, useRef, useState } from 'react'
 import { Download, X, ZoomIn, ZoomOut } from 'lucide-react'
-import { DOCS, type Song } from '@/data/songs'
+import { docsFor, type Song, type SongDoc } from '@/data/songs'
 import LogoLoop from './LogoLoop'
 import css from './canciones.module.css'
 
 const ZOOMS = [60, 80, 100, 130, 160, 200]
 
-function ScoreViewer({ song }: { song: Song }) {
-  const [docId, setDocId] = useState(DOCS[0].id)
+function ScoreViewer({ song, allDocs }: { song: Song; allDocs: SongDoc[] }) {
+  const [docId, setDocId] = useState('')
   const [open, setOpen] = useState(true)
   const [zoom, setZoom] = useState(100)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -17,16 +17,15 @@ function ScoreViewer({ song }: { song: Song }) {
   // Si la canción no tiene partituras, se pueden abrir las de otra sin cambiar lo que suena.
   const [browse, setBrowse] = useState<{ from: string; song: string } | null>(null)
 
-  const docs = song.docs.length > 0
-    ? DOCS.filter(d => song.docs.includes(d.id))
-    : DOCS.filter(d => browse?.from === song.id && d.song === browse.song)
+  const own = docsFor(song.name, allDocs)
+  const docs = own.length > 0 || browse?.from !== song.id ? own : docsFor(browse.song, allDocs)
   const doc = docs.find(d => d.id === docId) ?? docs[0]
   const shownId = open ? doc?.id : undefined
 
   useEffect(() => { scrollRef.current?.scrollTo(0, 0) }, [shownId])
 
   if (!doc) {
-    const others = [...new Set(DOCS.map(d => d.song))]
+    const others = [...new Set(allDocs.map(d => d.song))]
     return (
       <div className={css.score}>
         <div className={css.scoreBar}>
@@ -56,15 +55,15 @@ function ScoreViewer({ song }: { song: Song }) {
             </button>
           ))}
         </div>
-        <p className={css.scoreDetail}>{open && `${doc.song}: ${doc.detail}`}</p>
+        <p className={css.scoreDetail}>{open && (doc.detail ? `${doc.song}: ${doc.detail}` : doc.song)}</p>
         {open && <div className={css.scoreTools}>
           <button type="button" aria-label="Alejar" title="Alejar" disabled={level === 0}
             onClick={() => setZoom(ZOOMS[level - 1])}><ZoomOut size={22} /></button>
           <button type="button" aria-label="Acercar" title="Acercar" disabled={level === ZOOMS.length - 1}
             onClick={() => setZoom(ZOOMS[level + 1])}><ZoomIn size={22} /></button>
-          <a href={doc.pdf} download aria-label={`Descargar PDF: ${doc.name}`} title="Descargar PDF">
+          {doc.pdf && <a href={doc.uploaded ? `${doc.pdf}?download=1` : doc.pdf} download aria-label={`Descargar PDF: ${doc.name}`} title="Descargar PDF">
             <Download size={22} /><span>PDF</span>
-          </a>
+          </a>}
           <button type="button" className={css.closeScore} aria-label="Cerrar partitura" title="Cerrar partitura"
             onClick={() => setOpen(false)}><X size={24} /></button>
         </div>}

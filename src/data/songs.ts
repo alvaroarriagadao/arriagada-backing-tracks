@@ -2,12 +2,13 @@ import waveforms from './waveforms.json'
 
 export type SongDoc = {
   id: string
-  song: string
+  song: string // nombre de la canción: sirve para todas sus versiones
   name: string
   detail: string
-  pdf: string
+  pdf: string | null
   pages: string[]
   pageSize: [number, number]
+  uploaded?: boolean
 }
 
 export type Song = {
@@ -17,7 +18,13 @@ export type Song = {
   url: string
   duration: number
   peaks: number[]
-  docs: string[]
+  uploaded?: boolean
+}
+
+const key = (name: string) => name.trim().toLocaleLowerCase('es')
+
+export function docsFor(songName: string, docs: SongDoc[]): SongDoc[] {
+  return docs.filter(d => key(d.song) === key(songName))
 }
 
 const pages = (slug: string, total: number) =>
@@ -45,17 +52,15 @@ export const DOCS: SongDoc[] = [
   },
 ]
 
-const POLIDEUCO_DOCS = ['guia-armonica', 'bajo']
-
 const song = (
-  id: keyof typeof waveforms, ext: string, name: string, version: string, docs: string[] = [],
-): Song => ({ id, name, version, url: `/songs/audio/${id}.${ext}`, docs, ...waveforms[id] })
+  id: keyof typeof waveforms, ext: string, name: string, version: string,
+): Song => ({ id, name, version, url: `/songs/audio/${id}.${ext}`, ...waveforms[id] })
 
-// Este es el orden predeterminado. Cada músico puede cambiarlo en su navegador.
+// Este es el orden predeterminado; las canciones subidas desde la página van después. Cada músico puede cambiarlo en su navegador.
 export const SONGS: Song[] = [
   song('superficial', 'mp3', 'Superficial', ''),
-  song('polideuco-v2', 'mp3', 'Polideuco', 'Versión 2', POLIDEUCO_DOCS),
-  song('polideuco-bateria-nueva', 'm4a', 'Polideuco', 'Batería nueva', POLIDEUCO_DOCS),
-  song('polideuco-ensayo', 'mp3', 'Polideuco', 'Ensayo, Quad Pro', POLIDEUCO_DOCS),
+  song('polideuco-v2', 'mp3', 'Polideuco', 'Versión 2'),
+  song('polideuco-bateria-nueva', 'm4a', 'Polideuco', 'Batería nueva'),
+  song('polideuco-ensayo', 'mp3', 'Polideuco', 'Ensayo, Quad Pro'),
   song('excalibur', 'mp3', 'Excalibur', ''),
 ]
