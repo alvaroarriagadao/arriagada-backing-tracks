@@ -3,7 +3,9 @@
 // Una pista está "ready" solo cuando todos sus datos están aquí: se reproduce desde
 // una dirección blob: y nunca desde la red.
 
-export type LoadItem = { id: string; url: string; mime: string }
+// optional "first": va antes que las pistas, pero se corre al final si falla o se demora.
+// optional "last": solo usa internet cuando no queda ninguna pista por bajar (fondos).
+export type LoadItem = { id: string; url: string; mime: string; optional?: 'first' | 'last' }
 
 export type LoadState = {
   status: 'checking' | 'waiting' | 'loading' | 'ready' | 'failed'
@@ -27,6 +29,7 @@ type Entry = LoadItem & {
   fails: number
   retryAt: number
   discarded: boolean
+  demoted: boolean // un opcional que cede su turno a las pistas
   src?: string
 }
 
@@ -38,6 +41,8 @@ const CHUNK_BYTES = 4 << 20  // cada 4 MB los datos salen de la memoria de JavaS
 const PATIENCE = 3           // fallos seguidos antes de probar con otra pista
 
 const QUEUE_CHANGED = 'queue-changed'
+const YIELD = 'yield'           // un opcional deja pasar a las pistas
+const FIRST_MS = 8000          // tiempo que puede ocupar la animación inicial antes que las pistas
 
 const entries = new Map<string, Entry>()
 const listeners = new Set<() => void>()
@@ -184,6 +189,13 @@ async function download(entry: Entry) {
     timer = setTimeout(() => controller.abort('stalled'), STALL_MS)
   }
 
+  // Un opcional nunca retrasa las pistas: si hay alguna esperando, deja su turno.
+  const started = Date.now()
+  const yielding = entry.optional ? setInterval(() => {
+    const late = entry.demoted || Date.now() - started > FIRST_MS
+    if (late && tracksWaiting()) controller.abort(YIELD)
+  }, 500) : undefined
+
   try {
     alive()
     if (!entry.total || entry.received !== entry.total) await receive(entry, controller.signal, alive)
@@ -196,13 +208,16 @@ async function download(entry: Entry) {
     // receive() ya pudo dejarla como "failed" (no existe) o marcar la sesión vencida.
     if (entry.status === 'loading') {
       entry.status = 'waiting'
-      if (controller.signal.reason !== QUEUE_CHANGED && !sessionExpired) {
+      if (controller.signal.reason === YIELD) entry.demoted = true
+      else if (controller.signal.reason !== QUEUE_CHANGED && !sessionExpired) {
+        if (entry.optional) entry.demoted = true
         entry.fails++
         entry.retryAt = Date.now() + Math.min(15_000, 1000 * 2 ** (entry.fails - 1))
       }
     }
   } finally {
     clearTimeout(timer)
+    clearInterval(yielding)
     current = null
     publish()
   }
@@ -214,7 +229,7 @@ async function receive(entry: Entry, signal: AbortSignal, alive: () => void) {
   if (entry.received && entry.etag && !entry.etag.startsWith('W/')) headers['If-Range'] = entry.etag
   const res = await fetch(entry.url, { headers, signal, cache: 'no-store' })
 
-  if (res.status === 401 || res.status === 403) {
+  if ((res.status === 401 || res.status === 403) && !entry.optional) {
     sessionExpired = true
     throw new Error('Sesión vencida')
   }
@@ -271,12 +286,22 @@ async function receive(entry: Entry, signal: AbortSignal, alive: () => void) {
 function pickNext(): Entry | null {
   const queue = order.map(id => entries.get(id)).filter(e => e !== undefined)
   // Se espera la revisión inicial para no alterar el orden del set list.
-  if (sessionExpired || queue.some(e => e.status === 'checking')) return null
+  // Los opcionales no hacen esperar.
+  if (sessionExpired || queue.some(e => e.status === 'checking' && !e.optional)) return null
   const turn = (e: Entry) => {
     const delayed = Math.max(0, e.fails - PATIENCE + 1)
+    if (e.optional && e.demoted) return 1000 + delayed
+    if (e.optional) return -0.5
     return delayed === 0 && e.id === priority ? -1 : delayed
   }
   return queue.filter(e => e.status === 'waiting').sort((a, b) => turn(a) - turn(b))[0] ?? null
+}
+
+function tracksWaiting() {
+  return order.some(id => {
+    const e = entries.get(id)
+    return e && !e.optional && (e.status === 'waiting' || e.status === 'checking')
+  })
 }
 
 function pause(ms?: number) {
@@ -311,7 +336,7 @@ export function loadInOrder(items: LoadItem[]) {
     if (entries.has(item.id)) continue
     const entry: Entry = {
       ...item, status: 'checking', parts: [], received: 0, total: null,
-      etag: null, fails: 0, retryAt: 0, discarded: false,
+      etag: null, fails: 0, retryAt: 0, discarded: false, demoted: item.optional === 'last',
     }
     entries.set(item.id, entry)
     void check(entry)

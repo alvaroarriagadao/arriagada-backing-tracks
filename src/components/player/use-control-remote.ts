@@ -4,6 +4,7 @@ import { DeviceLink, callControl, syncControl, type LinkStatus } from '@/lib/dev
 
 const RETRY_MS = 900 // sin respuesta directa: la misma orden también va por internet
 const FAILED_MS = 8000
+const VOLUME_MS = 90 // al arrastrar el volumen, se manda como máximo una orden cada tanto
 
 export type RemoteStatus = LinkStatus | 'unpaired' | 'missing'
 
@@ -17,6 +18,7 @@ export function useControlRemote() {
   const device = useRef<DeviceLink<RemoteMessage, HostMessage> | null>(null)
   const commands = useRef<Command[]>([])
   const clock = useRef<number | null>(null) // diferencia con el reloj del computador
+  const volumeTimer = useRef<{ last: number; timer?: ReturnType<typeof setTimeout> }>({ last: 0 })
 
   const update = useCallback((next: Command[]) => { commands.current = next; setPending(next) }, [])
 
@@ -56,7 +58,9 @@ export function useControlRemote() {
     const key = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(36)).join('')
     const isPending = () => commands.current.some(c => c.key === key)
     setFailed(false)
-    update([...commands.current, { key, at: Date.now() + clock.current, action }])
+    // Del volumen basta la última orden: las anteriores sin confirmar se reemplazan.
+    const kept = action.type === 'volume' ? commands.current.filter(c => c.action.type !== 'volume') : commands.current
+    update([...kept, { key, at: Date.now() + clock.current, action }])
     device.current?.touch()
     setTimeout(() => { if (isPending()) device.current?.touchInternet() }, RETRY_MS)
     setTimeout(() => {
@@ -66,6 +70,15 @@ export function useControlRemote() {
       device.current?.touch()
     }, COMMAND_MS)
   }, [update])
+
+  const setVolume = useCallback((value: number) => {
+    const slot = volumeTimer.current
+    clearTimeout(slot.timer)
+    const wait = VOLUME_MS - (Date.now() - slot.last)
+    const fire = () => { slot.last = Date.now(); send({ type: 'volume', value }) }
+    if (wait <= 0) fire()
+    else slot.timer = setTimeout(fire, wait)
+  }, [send])
 
   const pair = useCallback(async (code: string): Promise<string | null> => {
     try {
@@ -83,5 +96,5 @@ export function useControlRemote() {
     return null
   }, [update])
 
-  return { status, state, pending, failed, send, pair }
+  return { status, state, pending, failed, send, setVolume, pair }
 }

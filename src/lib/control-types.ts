@@ -12,6 +12,7 @@ export type PlayerState = {
   time: number
   duration: number
   needsClick: boolean // el navegador bloquea el sonido hasta que alguien haga clic en el computador
+  volume: number      // de 0 a 100
 }
 
 // Cada orden dice el resultado final ("pausar"), no el cambio ("alternar"):
@@ -21,6 +22,7 @@ export type Action =
   | { type: 'pause' }
   | { type: 'restart' }
   | { type: 'order'; ids: string[] }
+  | { type: 'volume'; value: number }
 
 export type Command = { key: string; at: number; action: Action }
 export type HostMessage = PlayerState & { done: string[] }

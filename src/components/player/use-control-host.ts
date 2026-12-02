@@ -6,6 +6,8 @@ const KEY = 'aa-control'
 const HOURS_12 = 12 * 60 * 60 * 1000
 // Margen para la demora del envío y la diferencia estimada entre los dos relojes.
 const MAX_AGE = COMMAND_MS + 2000
+// Se recuerdan por tiempo y no por cantidad: arrastrar el volumen manda muchas órdenes seguidas.
+const DONE_MS = 20_000
 
 export type HostStatus = LinkStatus | 'off' | 'session' | 'missing'
 export type CodeResult = { code: string } | { error: string }
@@ -38,6 +40,7 @@ export function useControlHost(getState: () => PlayerState, onAction: (action: A
   useEffect(() => {
     if (!link) return
     const done: string[] = []
+    const doneAt = new Map<string, number>()
     const current = new DeviceLink<HostMessage, RemoteMessage>({
       side: 'host',
       sync: doc => syncControl('host', { action: 'sync', link, doc }),
@@ -48,11 +51,13 @@ export function useControlHost(getState: () => PlayerState, onAction: (action: A
         if (!fresh || !Array.isArray(message?.commands)) return
         const pending = message.commands.filter(c => !done.includes(c.key) && Math.abs(Date.now() - c.at) <= MAX_AGE)
         if (!pending.length) return
+        const now = Date.now()
         for (const command of pending) {
           done.push(command.key)
+          doneAt.set(command.key, now)
           handlers.current.onAction(command.action)
         }
-        if (done.length > 30) done.splice(0, done.length - 30)
+        while (done.length && now - (doneAt.get(done[0]) ?? 0) > DONE_MS) doneAt.delete(done.shift()!)
         // Se responde después de que React aplique el cambio.
         setTimeout(() => current.touch(), 0)
       },

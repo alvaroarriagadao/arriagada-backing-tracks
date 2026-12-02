@@ -48,3 +48,6 @@ scripts/
 /src/songs/
 /src/assets/*.mp4
 .env*.local
+
+# Originales de backing tracks que se procesaron (no se publican)
+/src/backingtracks/

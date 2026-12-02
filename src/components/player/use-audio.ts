@@ -4,13 +4,16 @@ interface Options {
   id: string | null
   src: string | undefined // blob: local. Solo existe si la pista completa está en este equipo
   playing: boolean
+  gain: number // de 0 a 1: perilla de volumen por igualación de la pista
   onEnded: () => void
   onBlocked: () => void
   onBroken: () => void
 }
 
 /** Reproduce la pista actual. Nunca usa la red. */
-export function useAudio({ id, src, playing, onEnded, onBlocked, onBroken }: Options) {
+const RAMP_MS = 250 // un cambio de volumen se hace gradual, sin saltos bruscos
+
+export function useAudio({ id, src, playing, gain, onEnded, onBlocked, onBroken }: Options) {
   const ref = useRef<HTMLAudioElement>(null)
   const [time, setTime] = useState(0)
   const [duration, setDuration] = useState(0)
@@ -29,6 +32,21 @@ export function useAudio({ id, src, playing, onEnded, onBlocked, onBroken }: Opt
     if (!playing) { audio.pause(); return }
     audio.play().catch((e: DOMException) => { if (e.name === 'NotAllowedError') onBlocked() })
   }, [playing, id, src, onBlocked])
+
+  useEffect(() => {
+    const audio = ref.current
+    if (!audio) return
+    const target = Math.min(1, Math.max(0, gain))
+    const from = audio.volume
+    if (audio.paused || Math.abs(target - from) < 0.002) { audio.volume = target; return }
+    const start = performance.now()
+    const timer = setInterval(() => {
+      const t = Math.min(1, (performance.now() - start) / RAMP_MS)
+      audio.volume = from + (target - from) * t
+      if (t === 1) clearInterval(timer)
+    }, 16)
+    return () => { clearInterval(timer); audio.volume = target }
+  }, [gain])
 
   const restart = useCallback(() => {
     if (ref.current?.src) ref.current.currentTime = 0

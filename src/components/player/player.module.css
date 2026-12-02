@@ -34,11 +34,13 @@
 /* ── Animación: siempre al fondo ── */
 .stage { position: fixed; inset: 0; overflow: hidden; background: #000; container-type: size; }
 .video {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transition: transform .6s ease;
+  transition: transform .6s ease, opacity 1.2s ease; /* el fundido entre fondos */
 }
 /* En una pantalla angosta, recortar los lados cortaría el nombre. */
 @container (max-aspect-ratio: 11/10) {
@@ -228,11 +230,12 @@
   flex: none;
   position: relative;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 18px 22px max(16px, env(safe-area-inset-bottom));
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 22px 4px;
   background: rgb(3 6 11 / .45);
 }
+.nowMain { display: flex; align-items: center; gap: 10px; }
 .nowLine { position: absolute; inset: 0 0 auto; height: 5px; background: var(--line); }
 .nowLine span { display: block; height: 100%; background: var(--stone); transform-origin: left; }
 .nowText { flex: 1; min-width: 0; }
@@ -259,6 +262,39 @@
   font-size: 17px;
   font-weight: 500;
 }
+
+/* ── Volumen ── */
+.volume { display: flex; align-items: center; gap: 4px; color: var(--steel); }
+.volumeIcon { flex: none; margin-right: 4px; }
+.volume button { flex: none; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; }
+.volume button:hover:not(:disabled) { background: var(--raised-hover); color: var(--stone); }
+.volume button:disabled { opacity: .35; }
+.volumeValue { flex: none; width: 3.6em; text-align: right; color: var(--stone); font-variant-numeric: tabular-nums; }
+/* El área para tocar mide 44 px aunque la barra se vea delgada. */
+.volume input[type='range'] { flex: 1; min-width: 0; height: 44px; }
+.volume input[type='range']:disabled { opacity: .35; cursor: default; }
+.volume input[type='range']::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--stone) var(--played), var(--line) 0);
+}
+.volume input[type='range']::-webkit-slider-thumb { width: 24px; height: 24px; margin-top: -8px; background: var(--stone); }
+.volume input[type='range']::-moz-range-track { height: 8px; border-radius: 4px; background: var(--line); }
+.volume input[type='range']::-moz-range-progress { height: 8px; border-radius: 4px; background: var(--stone); }
+.volume input[type='range']::-moz-range-thumb { width: 24px; height: 24px; border: 0; background: var(--stone); }
+.leveling {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 22px max(8px, env(safe-area-inset-bottom));
+  background: rgb(3 6 11 / .45);
+  color: var(--steel);
+  font-size: 16px;
+  cursor: pointer;
+}
+.leveling input { width: 20px; height: 20px; accent-color: var(--ready); cursor: pointer; }
 
 /* ── Conectar el celular ── */
 .page .primary, .remote .primary { background: var(--stone); color: #05080d; }
@@ -307,7 +343,7 @@
   text-underline-offset: 5px;
 }
 .remote .trackMain { padding-right: 14px; }
-.remote .now { background: #101825; }
+.remote .now { padding-bottom: max(12px, env(safe-area-inset-bottom)); background: #101825; }
 .remote .track button:disabled { opacity: .5; }
 .remote[data-pairing] { justify-content: center; padding: 24px; }
 .pairForm { display: grid; gap: 12px; width: min(420px, 100%); margin: 0 auto; }

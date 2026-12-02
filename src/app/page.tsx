@@ -10,7 +10,9 @@ import type { Action, PlayerState } from '@/lib/control-types'
 import {
   discard, forgetMissing, loadFirst, loadInOrder, readLoader, readLoaderServer, subscribeLoader,
 } from '@/lib/track-loader'
-import LogoLoop from '@/components/canciones/LogoLoop'
+import { BACKDROPS, FIRST_BACKDROP, pickBackdrop } from '@/lib/backdrops'
+import { knobGain, trackGain } from '@/lib/levels'
+import Backdrop from '@/components/player/Backdrop'
 import LoadingPanel from '@/components/player/LoadingPanel'
 import NowBar from '@/components/player/NowBar'
 import PairDialog from '@/components/player/PairDialog'
@@ -24,7 +26,6 @@ import UploadModal from '@/components/UploadModal'
 
 const jost = Jost({ subsets: ['latin'], weight: ['400', '500', '600'] })
 
-const VIDEO_ID = 'animacion'
 const NOTICE_MS = 5000
 
 // El navegador no deja partir el sonido hasta que alguien haga clic en la página.
@@ -44,6 +45,8 @@ const readNeedsClick = () => navigator.userActivation ? !navigator.userActivatio
 const ORDER_KEY  = 'aa-order'
 const HIDDEN_KEY = 'aa-hidden'
 const SHOWS_KEY  = 'aa-shows'
+const VOLUME_KEY = 'aa-volumen'
+const LEVEL_KEY  = 'aa-igualar'
 type ShowMap = Record<string, string[]>
 
 function loadOrder(all: Track[]): Track[] {
@@ -59,6 +62,10 @@ function loadOrder(all: Track[]): Track[] {
   } catch { return all }
 }
 function saveOrder(t: Track[]) { localStorage.setItem(ORDER_KEY, JSON.stringify(t.map(x => x.id))) }
+function loadNumber(key: string, fallback: number) {
+  try { const v = Number(localStorage.getItem(key)); return localStorage.getItem(key) !== null && Number.isFinite(v) ? v : fallback } catch { return fallback }
+}
+function saveValue(key: string, value: string) { try { localStorage.setItem(key, value) } catch { /* sin almacenamiento */ } }
 function loadShows(): ShowMap { try { return JSON.parse(localStorage.getItem(SHOWS_KEY) || '{}') } catch { return {} } }
 function saveShows(s: ShowMap) { localStorage.setItem(SHOWS_KEY, JSON.stringify(s)) }
 
@@ -80,6 +87,11 @@ export default function Home() {
   const [showName, setShowName]     = useState('')
   const [shows, setShows]           = useState<ShowMap>({})
   const [mounted, setMounted]       = useState(false)
+  // Se recuerdan al recargar: un accidente en vivo no debe volver el volumen al máximo.
+  const [volume, setVolume]         = useState(100)
+  const [leveling, setLeveling]     = useState(true)
+  const [backdrop, setBackdrop]     = useState(FIRST_BACKDROP)
+  const backdropMemory              = useRef({ bySong: new Map<string, string>(), used: [FIRST_BACKDROP] })
 
   const { items, sessionExpired } = useSyncExternalStore(subscribeLoader, readLoader, readLoaderServer)
   const neverClicked = useSyncExternalStore(onFirstClick, readNeedsClick, () => false)
@@ -112,6 +124,8 @@ export default function Home() {
     /* eslint-disable react-hooks/set-state-in-effect */
     setTracks(loadOrder(STATIC_TRACKS))
     setShows(loadShows())
+    setVolume(Math.min(100, Math.max(0, Math.round(loadNumber(VOLUME_KEY, 100)))))
+    setLeveling(loadNumber(LEVEL_KEY, 1) !== 0)
     setMounted(true)
     /* eslint-enable react-hooks/set-state-in-effect */
     void forgetMissing('/backingtracks/', STATIC_TRACKS.map(t => t.url))
@@ -130,13 +144,16 @@ export default function Home() {
     })
   }, [])
 
-  // Primero la animación (pesa poco) y después las pistas en el orden del set list.
+  // Primero la animación de rayos (pesa poco), después las pistas en el orden del set list
+  // y al final los otros fondos. Los fondos nunca le quitan internet a una pista.
   useEffect(() => {
     if (!mounted) return
     const size = window.matchMedia('(max-width: 1023px)').matches ? 720 : 1080
+    const [first, ...others] = BACKDROPS
     loadInOrder([
-      { id: VIDEO_ID, url: `/songs/video/rayos-${size}.mp4`, mime: 'video/mp4' },
+      { id: first.id, url: first.file(size), mime: 'video/mp4', optional: 'first' },
       ...tracks.map(t => ({ id: t.id, url: t.url, mime: t.format === 'wav' ? 'audio/wav' : 'audio/mpeg' })),
+      ...others.map(b => ({ id: b.id, url: b.file(size), mime: 'video/mp4', optional: 'last' as const })),
     ])
   }, [mounted, tracks])
 
@@ -147,12 +164,24 @@ export default function Home() {
   }, [notice])
 
   // ── reproducción: solo suenan pistas completas ──
+  const lastBackdropSong = useRef<string | null>(null)
   const isReady = useCallback((id: string | null | undefined) => !!id && !!readLoader().items[id]?.src, [])
+  // Cada canción que empieza a sonar trae su fondo, elegido al azar entre los que ya están.
+  const changeBackdrop = useCallback((songId: string) => {
+    const ready = BACKDROPS.map(b => b.id).filter(isReady)
+    setBackdrop(shown => pickBackdrop(songId, ready, isReady(shown) ? shown : null, backdropMemory.current) ?? shown)
+  }, [isReady])
+
   const setCurrent = useCallback((id: string | null, play: boolean) => {
+    const before = latest.current
+    if (id && play && (id !== before.currentId || !before.playing) && id !== lastBackdropSong.current) {
+      lastBackdropSong.current = id
+      changeBackdrop(id)
+    }
     latest.current = { ...latest.current, currentId: id, playing: play }
     setPickedId(id)
     setPlaying(play)
-  }, [])
+  }, [changeBackdrop])
 
   const waitFor = useCallback((id: string) => {
     loadFirst(id)
@@ -202,10 +231,26 @@ export default function Home() {
     setNotice({ text: `No se pudo abrir ${list.find(t => t.id === id)?.name}. Revisa su estado en la lista.` })
   }, [pause])
 
+  const gain = knobGain(volume) * (leveling ? trackGain(track?.lufs) : 1)
   const { props: audioProps, time, duration, restart } = useAudio({
-    id: currentId, src: currentId ? items[currentId]?.src : undefined, playing,
+    id: currentId, src: currentId ? items[currentId]?.src : undefined, playing, gain,
     onEnded: handleEnded, onBlocked: handleBlocked, onBroken: handleBroken,
   })
+
+  const changeVolume = useCallback((value: number) => {
+    const clean = Math.round(Math.min(100, Math.max(0, value)))
+    setVolume(clean)
+    saveValue(VOLUME_KEY, String(clean))
+  }, [])
+  const toggleLeveling = useCallback(() => {
+    setLeveling(on => { saveValue(LEVEL_KEY, on ? '0' : '1'); return !on })
+  }, [])
+
+  // Si un fondo no se puede abrir, se bajará de nuevo; mientras, sigue el que había.
+  const handleBackdropBroken = useCallback((src: string) => {
+    const id = BACKDROPS.find(b => readLoader().items[b.id]?.src === src)?.id
+    if (id) discard(id)
+  }, [])
 
   // ── set list ──
   const changeTracks = useCallback((next: Track[]) => {
@@ -260,22 +305,23 @@ export default function Home() {
       const item = items[t.id]
       return item ? [[t.id, { ...item, src: undefined }]] : []
     })),
-    currentId, playing, time, duration, needsClick,
-  }), [tracks, items, currentId, playing, time, duration, needsClick])
+    currentId, playing, time, duration, needsClick, volume,
+  }), [tracks, items, currentId, playing, time, duration, needsClick, volume])
 
   const handleAction = useCallback((action: Action) => {
     if (action.type === 'play') play(action.id)
     else if (action.type === 'pause') pause()
     else if (action.type === 'restart') restart()
     else if (action.type === 'order' && Array.isArray(action.ids)) handleReorder(action.ids)
-  }, [play, pause, restart, handleReorder])
+    else if (action.type === 'volume' && Number.isFinite(action.value)) changeVolume(action.value)
+  }, [play, pause, restart, handleReorder, changeVolume])
 
   const control = useControlHost(getState, handleAction)
   const phoneOn = control.status === 'direct' || control.status === 'internet'
 
   const { touch } = control
   const statuses = tracks.map(t => items[t.id]?.status).join()
-  useEffect(() => { touch() }, [touch, tracks, currentId, playing, duration, needsClick, statuses])
+  useEffect(() => { touch() }, [touch, tracks, currentId, playing, duration, needsClick, volume, statuses])
 
   // ── teclado: espacio para play o pausa, F para solo animación, L para la lista ──
   useEffect(() => {
@@ -283,7 +329,8 @@ export default function Home() {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
       const target = e.target as HTMLElement
-      if (target.closest('input, [aria-roledescription]')) return
+      // Después de mover el volumen, la barra espaciadora sigue sirviendo para play o pausa.
+      if (target.closest('input:not([type=range]), [aria-roledescription]')) return
       if (e.key === ' ' && !target.closest('button, a')) handlePlayPause()
       else if (e.key === 'f' || e.key === 'F') toggleShow()
       else if (e.key === 'l' || e.key === 'L') setClosed(c => !c)
@@ -308,7 +355,7 @@ export default function Home() {
       >
         {/* La animación va siempre al fondo, detrás de todo. */}
         <div className={css.stage} onDoubleClick={entered ? toggleShow : undefined}>
-          <LogoLoop className={css.video} src={items[VIDEO_ID]?.src ?? null} />
+          <Backdrop className={css.video} src={items[backdrop]?.src ?? items[FIRST_BACKDROP]?.src ?? null} onBroken={handleBackdropBroken} />
         </div>
 
         {!entered && (
@@ -361,9 +408,13 @@ export default function Home() {
           </div>
           <NowBar
             track={track} state={track ? items[track.id] : undefined}
-            isPlaying={playing} time={time} duration={duration}
-            onPlayPause={handlePlayPause} onRestart={restart}
+            isPlaying={playing} time={time} duration={duration} volume={volume}
+            onPlayPause={handlePlayPause} onRestart={restart} onVolume={changeVolume}
           />
+          <label className={css.leveling} title="Baja las pistas más fuertes al nivel de las demás">
+            <input type="checkbox" checked={leveling} onChange={toggleLeveling} />
+            Igualar volumen entre pistas
+          </label>
         </div>
 
         <audio {...audioProps} />

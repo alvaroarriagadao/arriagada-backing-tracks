@@ -41,7 +41,7 @@ function PairForm({ onPair }: { onPair: (code: string) => Promise<string | null>
 }
 
 export default function RemoteControl() {
-  const { status, state, pending, failed, send, pair } = useControlRemote()
+  const { status, state, pending, failed, send, setVolume, pair } = useControlRemote()
   const [scanError, setScanError] = useState<string | null>(null)
   const [newCode, setNewCode] = useState(false) // pidió escribir otro código
   const scanned = useRef(false)
@@ -116,7 +116,9 @@ export default function RemoteControl() {
         track={current}
         state={current ? state?.items[current.id] : undefined}
         isPlaying={playing} time={state?.time ?? 0} duration={state?.duration ?? 0}
+        volume={state?.volume}
         disabled={!connected}
+        onVolume={setVolume}
         onPlayPause={() => { if (current) send(playing ? { type: 'pause' } : { type: 'play', id: current.id }) }}
         onRestart={() => send({ type: 'restart' })}
       />
