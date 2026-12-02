@@ -115,6 +115,20 @@
   border-radius: 12px;
 }
 .page .grip:hover { color: var(--light); }
+
+.page .download {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  color: #7d818a;
+  border-radius: 12px;
+}
+.page .download:hover { color: var(--light); }
+.page .download[aria-busy] { color: var(--light); animation: bajando 0.9s ease-in-out infinite alternate; }
+@keyframes bajando { to { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .page .download[aria-busy] { animation: none; } }
+.page .download:focus-visible { outline: 2px solid var(--light); outline-offset: -4px; }
 .page .grip:active { cursor: grabbing; }
 
 .page .reset {

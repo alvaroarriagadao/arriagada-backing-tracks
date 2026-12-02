@@ -1,6 +1,6 @@
 'use client'
 
-import { memo } from 'react'
+import { memo, useState, type MouseEvent } from 'react'
 import {
   DndContext, closestCenter, PointerSensor, KeyboardSensor, useSensor, useSensors, type DragEndEvent,
 } from '@dnd-kit/core'
@@ -8,10 +8,30 @@ import {
   SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy, useSortable, arrayMove,
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { GripVertical, Pause, Play } from 'lucide-react'
+import { Download, GripVertical, Pause, Play } from 'lucide-react'
 import { docsFor, type Song, type SongDoc } from '@/data/songs'
 import { formatTime } from '@/lib/format-time'
 import css from './canciones.module.css'
+
+// Las canciones de la página se bajan con su nombre; las subidas viven en Vercel Blob, que con ?download=1 las entrega como descarga.
+function download(song: Song) {
+  const ext = new URL(song.url, 'https://local').pathname.split('.').pop() ?? 'mp3'
+  const file = `${song.version ? `${song.name} (${song.version})` : song.name}.${ext}`.replace(/[\\/:*?"<>|]+/g, '-')
+  const external = /^https?:\/\//.test(song.url)
+  return { href: external ? `${song.url}${song.url.includes('?') ? '&' : '?'}download=1` : song.url, file, external }
+}
+
+// El navegador ignora el nombre de descarga en enlaces de otro dominio: se baja aquí para guardarla con su nombre.
+async function saveAs(url: string, file: string) {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(String(response.status))
+  const local = URL.createObjectURL(await response.blob())
+  const a = document.createElement('a')
+  a.href = local
+  a.download = file
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(local), 60_000)
+}
 
 interface RowProps {
   song: Song
@@ -24,6 +44,18 @@ interface RowProps {
 function SongRow({ song, scores, active, playing, onPick }: RowProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: song.id })
   const fullName = song.version ? `${song.name}, ${song.version}` : song.name
+  const link = download(song)
+  const [saving, setSaving] = useState(false)
+
+  const onDownload = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (!link.external) return
+    e.preventDefault()
+    if (saving) return
+    setSaving(true)
+    saveAs(song.url, link.file)
+      .catch(() => { window.location.href = link.href }) // sin nombre bonito, pero se descarga igual
+      .finally(() => setSaving(false))
+  }
 
   return (
     <li
@@ -53,6 +85,17 @@ function SongRow({ song, scores, active, playing, onPick }: RowProps) {
           )}
         </span>
       </button>
+      <a
+        href={link.href}
+        download={link.file}
+        onClick={onDownload}
+        aria-busy={saving || undefined}
+        className={css.download}
+        aria-label={`Descargar ${fullName}`}
+        title={saving ? 'Descargando' : 'Descargar'}
+      >
+        <Download size={22} />
+      </a>
       <button
         type="button"
         {...attributes}
