@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server'
-import { ID, StorageMissing, deleteTrack, fileInfo, listTracks, readTrack, saveTrack, toPublic, type PrivateTrack } from '@/lib/private-tracks'
+import { del } from '@vercel/blob'
+import { ID, StorageMissing, deleteTrack, fileInfo, listTracks, readTrack, saveTrack, toPublic, token, type PrivateTrack } from '@/lib/private-tracks'
 import { SESSION_COOKIE, isSessionValid } from '@/lib/session'
 
 const reply = (body: object, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } })
@@ -29,6 +30,22 @@ export async function POST(request: NextRequest) {
   if (!ID.test(id)) return reply({ error: 'invalid' }, 400)
   try {
     const old = await readTrack(id)
+    if (old && typeof body.replaceUrl === 'string') {
+      // Versión nivelada: reemplaza el archivo y borra el anterior para liberar espacio.
+      const info = await fileInfo(body.replaceUrl).catch(() => null)
+      if (!info || !info.contentType.startsWith('audio/') || info.url === old.url) return reply({ error: 'invalid' }, 400)
+      const format = text(body.format, 5).toLowerCase()
+      const next: PrivateTrack = {
+        ...old,
+        url: info.url, size: info.size, contentType: info.contentType,
+        format: FORMATS.has(format) ? format : old.format,
+        lufs: lufsOf(body.lufs) ?? old.lufs,
+        uploadedAt: new Date().toISOString(), // cambia su ETag: los equipos bajan la versión nueva
+      }
+      await saveTrack(next)
+      await del(old.url, { token: token() }).catch(error => console.error('pistas: archivo anterior', error instanceof Error ? error.message : error))
+      return reply({ track: toPublic(next) })
+    }
     if (old) {
       const lufs = lufsOf(body.lufs)
       const next: PrivateTrack = {

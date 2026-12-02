@@ -299,6 +299,29 @@
   font-weight: 500;
 }
 
+/* ── Pista que suena más baja ── */
+.quiet {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 22px;
+  background: rgb(242 181 68 / .14);
+  color: var(--lamp);
+  font-size: 16px;
+}
+.quiet p { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.page .quiet button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: var(--lamp);
+  color: #1c1300;
+  font-weight: 500;
+}
+.page .quiet button:disabled { opacity: .45; }
+
 /* ── Volumen ── */
 .volume { display: flex; align-items: center; gap: 4px; color: var(--steel); }
 .volumeIcon { flex: none; margin-right: 4px; }

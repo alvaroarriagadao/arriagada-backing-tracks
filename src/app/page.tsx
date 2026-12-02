@@ -26,6 +26,9 @@ import ConfirmDialog from '@/components/player/ConfirmDialog'
 import UploadDialog from '@/components/player/UploadDialog'
 import { UPLOADED_PREFIX, fetchUploaded, readSaved, saveList } from '@/components/player/uploaded-tracks'
 import { measureLoudness } from '@/lib/loudness'
+import { levelTrack, needsBoost, stepText } from '@/lib/leveler'
+import { TARGET_LUFS } from '@/lib/levels'
+import { upload } from '@vercel/blob/client'
 
 const jost = Jost({ subsets: ['latin'], weight: ['400', '500', '600'] })
 
@@ -89,6 +92,7 @@ export default function Home() {
   const [toDelete, setToDelete]     = useState<Track | null>(null)
   const [deleting, setDeleting]     = useState(false)
   const [hiddenCount, setHiddenCount] = useState(0)
+  const [boost, setBoost]           = useState<{ id: string; text: string } | null>(null)
   const [showSave, setShowSave]     = useState(false)
   const [showLoad, setShowLoad]     = useState(false)
   const [showName, setShowName]     = useState('')
@@ -343,6 +347,62 @@ export default function Home() {
     changeTracks([...latest.current.tracks, added])
   }, [changeTracks])
 
+  // "Igualar volumen": crea una copia nivelada de una pista subida que suena más baja,
+  // la sube y reemplaza a la anterior. Si esa pista está sonando, no se corta: la versión
+  // nueva se carga cuando se pause.
+  const refreshLater = useRef(new Set<string>())
+  useEffect(() => {
+    if (playing) return
+    for (const id of refreshLater.current) discard(id)
+    refreshLater.current.clear()
+  }, [playing])
+
+  const boostTrack = useCallback(async (id: string) => {
+    const target = latest.current.tracks.find(t => t.id === id)
+    const src = readLoader().items[id]?.src
+    if (!target?.storage_path || typeof target.lufs !== 'number' || !src || boost) return
+    // La librería puede avisar un último avance después de terminar: ese aviso se ignora.
+    let active = true
+    let uploading = false
+    const show = (text: string) => { if (active) setBoost({ id, text }) }
+    try {
+      show(stepText('decode'))
+      const leveled = await levelTrack(await fetch(src).then(r => r.blob()), target.lufs, (step, progress) => show(stepText(step, progress)))
+      show('Subiendo 0 %')
+      uploading = true
+      const safe = target.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '-').slice(0, 50)
+      const blob = await upload(`pistas/archivos/${safe}-nivelada.mp3`, leveled.file, {
+        access: 'private',
+        handleUploadUrl: '/api/pistas/subir',
+        contentType: 'audio/mpeg',
+        multipart: leveled.file.size > 20 * 1024 * 1024,
+        onUploadProgress: ({ percentage }) => { if (uploading) show(`Subiendo ${Math.min(99, Math.round(percentage))} %`) },
+      })
+      uploading = false
+      show('Guardando')
+      const res = await fetch('/api/pistas', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: target.storage_path, replaceUrl: blob.url, format: 'mp3', lufs: leveled.lufs }),
+      })
+      if (!res.ok) throw new Error('save')
+      const update = (t: Track) => (t.id === id ? { ...t, lufs: leveled.lufs, format: 'mp3', mime: 'audio/mpeg' } : t)
+      setTracks(prev => prev.map(update))
+      setAllTracks(prev => { const next = prev.map(update); saveList(next); return next })
+      if (latest.current.currentId === id && latest.current.playing) refreshLater.current.add(id)
+      else discard(id)
+      setNotice({
+        text: leveled.capped
+          ? `${target.name} se subió ${leveled.gainDb.toLocaleString('es-CL')} dB, lo máximo sin aplastar los golpes.`
+          : `${target.name} se subió ${leveled.gainDb.toLocaleString('es-CL')} dB y ahora está pareja con las demás.`,
+      })
+    } catch {
+      setNotice({ text: `No se pudo igualar ${target.name}. Revisa internet e inténtalo de nuevo.` })
+    } finally {
+      active = false
+      setBoost(null)
+    }
+  }, [boost])
+
   // Una pista sin medición de volumen se mide sola, de a una y solo con la música en pausa.
   const measured = useRef(new Set<string>())
   const [measureTurn, setMeasureTurn] = useState(0)
@@ -494,6 +554,19 @@ export default function Home() {
               />
             )}
           </div>
+          {track?.source === 'uploaded' && needsBoost(track.lufs) && (
+            <div className={css.quiet}>
+              <p>
+                {boost?.id === track.id ? boost.text
+                  : `Suena ${(TARGET_LUFS - track.lufs!).toLocaleString('es-CL', { maximumFractionDigits: 1 })} dB más baja que el resto.`}
+              </p>
+              {boost?.id !== track.id && (
+                <button type="button" onClick={() => void boostTrack(track.id)} disabled={!!boost || !items[track.id]?.src}>
+                  Igualar volumen
+                </button>
+              )}
+            </div>
+          )}
           <NowBar
             track={track} state={track ? items[track.id] : undefined}
             isPlaying={playing} time={time} duration={duration} volume={volume}

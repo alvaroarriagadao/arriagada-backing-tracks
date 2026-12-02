@@ -5,6 +5,7 @@ import { upload } from '@vercel/blob/client'
 import { AlertTriangle, Check, FileAudio, Upload, X } from 'lucide-react'
 import { measureLoudness } from '@/lib/loudness'
 import { TARGET_LUFS } from '@/lib/levels'
+import { levelTrack, needsBoost, stepText, type Leveled } from '@/lib/leveler'
 import type { Track } from '@/types/track'
 import { fromServer, type ServerTrack } from './uploaded-tracks'
 import css from './player.module.css'
@@ -19,9 +20,11 @@ type Item = {
   format: string
   name: string
   artist: string
-  status: 'pending' | 'measuring' | 'uploading' | 'saving' | 'done' | 'error'
+  status: 'pending' | 'measuring' | 'leveling' | 'uploading' | 'saving' | 'done' | 'error'
   progress: number
   lufs?: number | null
+  levelText?: string
+  leveled?: Leveled | null // null: no se pudo igualar y se subió tal cual
   error?: string
   retry: boolean // false: el archivo no sirve (formato o tamaño), no se puede reintentar
 }
@@ -67,17 +70,29 @@ export default function UploadDialog({ onAdded, onClose }: Props) {
   const send = async (item: Item) => {
     // 1. Volumen, con el archivo que está en este equipo. Si no se puede, se mide después.
     change(item.key, { status: 'measuring', error: undefined })
-    const lufs = await measureLoudness(item.file).then(r => r.lufs, () => null)
-    change(item.key, { lufs, status: 'uploading', progress: 0 })
+    let lufs = await measureLoudness(item.file).then(r => r.lufs, () => null)
+    change(item.key, { lufs })
+
+    // Si suena más baja que el resto, se sube una copia nivelada (con un limitador suave).
+    let file: Blob = item.file
+    let format = item.format
+    if (needsBoost(lufs)) {
+      change(item.key, { status: 'leveling', levelText: stepText('decode') })
+      const leveled = await levelTrack(item.file, lufs!, (step, progress) => change(item.key, { levelText: stepText(step, progress) }))
+        .catch(() => null)
+      change(item.key, { leveled })
+      if (leveled) { file = leveled.file; format = 'mp3'; lufs = leveled.lufs }
+    }
+    change(item.key, { status: 'uploading', progress: 0 })
 
     // 2. Archivo, directo a la tienda privada.
     const safe = (item.name || 'pista').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w.-]+/g, '-').slice(0, 60)
     let finished = false
-    const blob = await upload(`pistas/archivos/${safe}.${item.format}`, item.file, {
+    const blob = await upload(`pistas/archivos/${safe}.${format}`, file, {
       access: 'private',
       handleUploadUrl: '/api/pistas/subir',
-      contentType: item.file.type || `audio/${item.format === 'mp3' ? 'mpeg' : item.format}`,
-      multipart: item.file.size > 20 * MB,
+      contentType: file === item.file && item.file.type ? item.file.type : `audio/${format === 'mp3' ? 'mpeg' : format}`,
+      multipart: file.size > 20 * MB,
       onUploadProgress: ({ percentage }) => { if (!finished) change(item.key, { progress: Math.min(99, Math.round(percentage)) }) },
     })
     finished = true
@@ -89,7 +104,7 @@ export default function UploadDialog({ onAdded, onClose }: Props) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         id: crypto.randomUUID(), url: blob.url, name: item.name.trim() || cleanName(item.file.name),
-        artist: item.artist.trim(), format: item.format, lufs,
+        artist: item.artist.trim(), format, lufs,
       }),
     })
     if (!res.ok) throw new Error(res.status === 503 ? 'missing' : 'save')
@@ -125,7 +140,7 @@ export default function UploadDialog({ onAdded, onClose }: Props) {
     >
       <h2 id="subir-titulo">Subir backing tracks</h2>
       <p className={css.dialogText}>
-        Quedan privados, como los demás: solo se escuchan con tu contraseña. Al subirlos se mide su volumen para igualarlos.
+        Quedan privados, como los demás: solo se escuchan con tu contraseña. Al subirlos se mide su volumen; si alguno suena más bajo, se sube una copia nivelada.
       </p>
 
       <button
@@ -166,6 +181,7 @@ export default function UploadDialog({ onAdded, onClose }: Props) {
                   <p className={css.uploadState}>
                     {item.status === 'pending' && `${decimal(item.file.size / MB)} MB, lista para subir`}
                     {item.status === 'measuring' && 'Midiendo el volumen'}
+                    {item.status === 'leveling' && item.levelText}
                     {item.status === 'uploading' && `Subiendo ${item.progress} %`}
                     {item.status === 'saving' && 'Guardando'}
                     {item.status === 'done' && <><Check size={18} aria-hidden /> Subida y agregada al set list</>}
@@ -174,11 +190,23 @@ export default function UploadDialog({ onAdded, onClose }: Props) {
                   {(item.status === 'uploading' || item.status === 'saving') && (
                     <div className={css.uploadBar} aria-hidden><span style={{ transform: `scaleX(${item.progress / 100})` }} /></div>
                   )}
-                  {typeof item.lufs === 'number' && (
+                  {item.leveled ? (
+                    <p className={css.uploadLevel} data-quiet={item.leveled.capped || undefined}>
+                      {item.leveled.capped && <AlertTriangle size={16} aria-hidden />}
+                      {item.leveled.capped
+                        ? `Sonaba muy baja: se subió ${decimal(item.leveled.gainDb)} dB, lo máximo sin aplastar los golpes. Sigue ${decimal(TARGET_LUFS - item.leveled.lufs)} dB más baja que el resto.`
+                        : `Sonaba más baja: se subió ${decimal(item.leveled.gainDb)} dB con un limitador suave y ahora está pareja con las demás.`}
+                    </p>
+                  ) : item.leveled === null ? (
+                    <p className={css.uploadLevel} data-quiet>
+                      <AlertTriangle size={16} aria-hidden />
+                      No se pudo igualar en este equipo: se subió tal cual y sonará más baja. Puedes reintentarlo con &quot;Igualar volumen&quot;.
+                    </p>
+                  ) : typeof item.lufs === 'number' && item.status !== 'leveling' && (item.status !== 'measuring') && (
                     <p className={css.uploadLevel} data-quiet={quiet || undefined}>
                       {quiet && <AlertTriangle size={16} aria-hidden />}
                       {quiet
-                        ? `Suena ${decimal(TARGET_LUFS - item.lufs)} dB más baja que el resto y se escuchará así. Para subirla hay que procesar el archivo una vez.`
+                        ? `Suena ${decimal(TARGET_LUFS - item.lufs)} dB más baja que el resto: al subirla se igualará con un limitador suave.`
                         : item.lufs > TARGET_LUFS ? `Suena ${decimal(item.lufs - TARGET_LUFS)} dB más fuerte: se igualará con las demás.`
                         : 'Su volumen ya está parejo con las demás.'}
                     </p>
