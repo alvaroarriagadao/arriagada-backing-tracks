@@ -198,7 +198,13 @@ async function download(entry: Entry) {
 
   try {
     alive()
-    if (!entry.total || entry.received !== entry.total) await receive(entry, controller.signal, alive)
+    // Las pistas privadas llegan por partes: se piden seguidas hasta completar el archivo.
+    while (!entry.total || entry.received !== entry.total) {
+      const before = entry.received
+      const more = await receive(entry, controller.signal, alive)
+      if (!more) break
+      if (entry.received === before) throw new Error('La parte llegó vacía')
+    }
     clearTimeout(timer)
     if (!entry.received || (entry.total && entry.received !== entry.total)) throw new Error('Descarga incompleta')
 
@@ -223,7 +229,8 @@ async function download(entry: Entry) {
   }
 }
 
-async function receive(entry: Entry, signal: AbortSignal, alive: () => void) {
+/** Devuelve true si el servidor entregó solo una parte y faltan más. */
+async function receive(entry: Entry, signal: AbortSignal, alive: () => void): Promise<boolean> {
   // Pedir siempre un rango evita que llegue comprimido y permite retomar donde quedó.
   const headers: Record<string, string> = { Range: `bytes=${entry.received}-` }
   if (entry.received && entry.etag && !entry.etag.startsWith('W/')) headers['If-Range'] = entry.etag
@@ -242,14 +249,14 @@ async function receive(entry: Entry, signal: AbortSignal, alive: () => void) {
   if (!res.ok || !res.body || res.headers.get('content-type')?.startsWith('text/')) throw new Error('Respuesta no válida')
 
   const etag = res.headers.get('etag')
-  const range = /bytes (\d+)-\d+\/(\d+)/.exec(res.headers.get('content-range') ?? '')
+  const range = /bytes (\d+)-(\d+)\/(\d+)/.exec(res.headers.get('content-range') ?? '')
   if (res.status === 206) {
     const start = range ? Number(range[1]) : entry.received
     if (start !== entry.received || (start > 0 && etag !== entry.etag)) {
       reset(entry)
       throw new Error('El archivo cambió')
     }
-    entry.total = range ? Number(range[2]) : null
+    entry.total = range ? Number(range[3]) : null
   } else {
     reset(entry) // mandó el archivo completo desde el inicio
     const size = res.headers.has('content-encoding') ? 0 : Number(res.headers.get('content-length'))
@@ -280,6 +287,7 @@ async function receive(entry: Entry, signal: AbortSignal, alive: () => void) {
   } finally {
     flush() // si se corta, lo recibido queda para retomar
   }
+  return res.status === 206 && !!range && Number(range[2]) + 1 < Number(range[3])
 }
 
 // ── Cola ─────────────────────────────────────────────────────────────────────

@@ -2,8 +2,7 @@
 
 import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react'
 import { Jost } from 'next/font/google'
-import { Upload, Save, FolderOpen, X, Trash2, Smartphone, Maximize, Minimize, ChevronLeft, ChevronRight } from 'lucide-react'
-import { supabase } from '@/lib/supabase'
+import { Upload, Save, FolderOpen, X, Trash2, Smartphone, Maximize, Minimize, ChevronLeft, ChevronRight, Eye } from 'lucide-react'
 import { STATIC_TRACKS } from '@/data/tracks'
 import type { Track } from '@/types/track'
 import type { Action, PlayerState } from '@/lib/control-types'
@@ -12,6 +11,7 @@ import {
 } from '@/lib/track-loader'
 import { BACKDROPS, FIRST_BACKDROP, pickBackdrop } from '@/lib/backdrops'
 import { knobGain, trackGain } from '@/lib/levels'
+import { RESTART_AFTER_S, neighbor } from '@/lib/navigate'
 import Backdrop from '@/components/player/Backdrop'
 import LoadingPanel from '@/components/player/LoadingPanel'
 import NowBar from '@/components/player/NowBar'
@@ -22,7 +22,10 @@ import { useControlHost } from '@/components/player/use-control-host'
 import { useSlide } from '@/components/player/use-slide'
 import { useShowMode } from '@/components/player/use-show-mode'
 import css from '@/components/player/player.module.css'
-import UploadModal from '@/components/UploadModal'
+import ConfirmDialog from '@/components/player/ConfirmDialog'
+import UploadDialog from '@/components/player/UploadDialog'
+import { UPLOADED_PREFIX, fetchUploaded, readSaved, saveList } from '@/components/player/uploaded-tracks'
+import { measureLoudness } from '@/lib/loudness'
 
 const jost = Jost({ subsets: ['latin'], weight: ['400', '500', '600'] })
 
@@ -61,6 +64,7 @@ function loadOrder(all: Track[]): Track[] {
     return ordered.filter(t => !hidden.has(t.id))
   } catch { return all }
 }
+function readHidden(): string[] { try { return JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]') } catch { return [] } }
 function saveOrder(t: Track[]) { localStorage.setItem(ORDER_KEY, JSON.stringify(t.map(x => x.id))) }
 function loadNumber(key: string, fallback: number) {
   try { const v = Number(localStorage.getItem(key)); return localStorage.getItem(key) !== null && Number.isFinite(v) ? v : fallback } catch { return fallback }
@@ -82,6 +86,9 @@ export default function Home() {
   const [notice, setNotice]         = useState<{ text: string } | null>(null)
   const [showPair, setShowPair]     = useState(false)
   const [showUpload, setShowUpload] = useState(false)
+  const [toDelete, setToDelete]     = useState<Track | null>(null)
+  const [deleting, setDeleting]     = useState(false)
+  const [hiddenCount, setHiddenCount] = useState(0)
   const [showSave, setShowSave]     = useState(false)
   const [showLoad, setShowLoad]     = useState(false)
   const [showName, setShowName]     = useState('')
@@ -101,7 +108,7 @@ export default function Home() {
   const firstHalf  = tracks.slice(0, Math.ceil(tracks.length / 2))
   const readyCount = tracks.filter(t => items[t.id]?.status === 'ready').length
   const allReady   = readyCount === tracks.length
-  const modalOpen  = showPair || showUpload || showSave || showLoad
+  const modalOpen  = showPair || showUpload || showSave || showLoad || !!toDelete
   const needsClick = blocked || neverClicked
 
   // El reproductor se abre con la primera mitad lista y ya no se vuelve a cerrar.
@@ -122,7 +129,10 @@ export default function Home() {
   useEffect(() => {
     // El set list sale de este equipo y no espera a la red.
     /* eslint-disable react-hooks/set-state-in-effect */
-    setTracks(loadOrder(STATIC_TRACKS))
+    const known = [...STATIC_TRACKS, ...readSaved()]
+    setAllTracks(known)
+    setTracks(loadOrder(known))
+    setHiddenCount(readHidden().length)
     setShows(loadShows())
     setVolume(Math.min(100, Math.max(0, Math.round(loadNumber(VOLUME_KEY, 100)))))
     setLeveling(loadNumber(LEVEL_KEY, 1) !== 0)
@@ -130,14 +140,12 @@ export default function Home() {
     /* eslint-enable react-hooks/set-state-in-effect */
     void forgetMissing('/backingtracks/', STATIC_TRACKS.map(t => t.url))
 
-    supabase.from('tracks').select('*').order('position').then(({ data }) => {
-      if (!data?.length) return
-      const db: Track[] = data.map(r => ({
-        id: `db_${r.id}`, name: r.name, artist: '',
-        url: r.file_url, format: r.format as 'mp3' | 'wav',
-        source: 'uploaded' as const, storage_path: r.file_path,
-      }))
-      const combined = [...STATIC_TRACKS, ...db]
+    // Pistas subidas: la lista del servidor manda. Sin internet, se usa la guardada.
+    void fetchUploaded().then(uploaded => {
+      if (!uploaded) return
+      saveList(uploaded)
+      void forgetMissing(UPLOADED_PREFIX, uploaded.map(t => t.url))
+      const combined = [...STATIC_TRACKS, ...uploaded]
       setPickedId(latest.current.currentId)
       setAllTracks(combined)
       setTracks(loadOrder(combined))
@@ -152,7 +160,7 @@ export default function Home() {
     const [first, ...others] = BACKDROPS
     loadInOrder([
       { id: first.id, url: first.file(size), mime: 'video/mp4', optional: 'first' },
-      ...tracks.map(t => ({ id: t.id, url: t.url, mime: t.format === 'wav' ? 'audio/wav' : 'audio/mpeg' })),
+      ...tracks.map(t => ({ id: t.id, url: t.url, mime: t.mime ?? (t.format === 'wav' ? 'audio/wav' : 'audio/mpeg') })),
       ...others.map(b => ({ id: b.id, url: b.file(size), mime: 'video/mp4', optional: 'last' as const })),
     ])
   }, [mounted, tracks])
@@ -232,10 +240,31 @@ export default function Home() {
   }, [pause])
 
   const gain = knobGain(volume) * (leveling ? trackGain(track?.lufs) : 1)
-  const { props: audioProps, time, duration, restart } = useAudio({
+  const { props: audioProps, time, duration, seek } = useAudio({
     id: currentId, src: currentId ? items[currentId]?.src : undefined, playing, gain,
     onEnded: handleEnded, onBlocked: handleBlocked, onBroken: handleBroken,
   })
+
+  // Elegir otra canción: si algo está sonando, la nueva parte sola; si no, queda lista.
+  const goTo = useCallback((id: string | null) => {
+    if (!id) return
+    if (latest.current.playing) { play(id); return }
+    setCurrent(id, false)
+    if (!isReady(id)) loadFirst(id)
+  }, [play, setCurrent, isReady])
+
+  const select = useCallback((id: string) => {
+    if (!latest.current.tracks.some(t => t.id === id)) return
+    setCurrent(id, false)
+    if (!isReady(id)) loadFirst(id)
+  }, [setCurrent, isReady])
+
+  const ids = () => latest.current.tracks.map(t => t.id)
+  const handleNext = useCallback(() => goTo(neighbor(ids(), latest.current.currentId, 1)), [goTo])
+  const handlePrev = useCallback(() => {
+    if (time > RESTART_AFTER_S) seek(0)
+    else goTo(neighbor(ids(), latest.current.currentId, -1))
+  }, [time, seek, goTo])
 
   const changeVolume = useCallback((value: number) => {
     const clean = Math.round(Math.min(100, Math.max(0, value)))
@@ -268,23 +297,75 @@ export default function Home() {
     changeTracks([...list].sort((a, b) => place(a) - place(b)))
   }, [changeTracks])
 
-  const handleDelete = useCallback(async (id: string) => {
-    const target = latest.current.tracks.find(t => t.id === id)
+  // Quitar pide confirmación. Una pista subida se borra del almacenamiento y libera espacio;
+  // las 9 originales son parte del sitio: solo se ocultan y se pueden volver a mostrar.
+  const handleDelete = useCallback((id: string) => {
+    setToDelete(latest.current.tracks.find(t => t.id === id) ?? null)
+  }, [])
+
+  const confirmDelete = useCallback(async () => {
+    const target = toDelete
     if (!target) return
     if (target.source === 'uploaded' && target.storage_path) {
-      await supabase.storage.from('backing-tracks').remove([target.storage_path])
-      await supabase.from('tracks').delete().eq('id', id.replace('db_', ''))
+      setDeleting(true)
+      const ok = await fetch(`/api/pistas?id=${encodeURIComponent(target.storage_path)}`, { method: 'DELETE' })
+        .then(r => r.ok || r.status === 404, () => false)
+      setDeleting(false)
+      if (!ok) {
+        setToDelete(null)
+        setNotice({ text: `No se pudo borrar ${target.name}. Revisa internet e inténtalo de nuevo.` })
+        return
+      }
+      setAllTracks(prev => {
+        const next = prev.filter(t => t.id !== target.id)
+        saveList(next)
+        void forgetMissing(UPLOADED_PREFIX, next.filter(t => t.source === 'uploaded').map(t => t.url))
+        return next
+      })
+    } else {
+      const hidden = [...new Set([...readHidden(), target.id])]
+      localStorage.setItem(HIDDEN_KEY, JSON.stringify(hidden))
+      setHiddenCount(hidden.length)
     }
-    const hiddenIds = JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]') as string[]
-    localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hiddenIds, id]))
-    changeTracks(latest.current.tracks.filter(t => t.id !== id))
+    changeTracks(latest.current.tracks.filter(t => t.id !== target.id))
+    setToDelete(null)
+  }, [toDelete, changeTracks])
+
+  const restoreHidden = useCallback(() => {
+    localStorage.removeItem(HIDDEN_KEY)
+    setHiddenCount(0)
+    const shown = new Set(latest.current.tracks.map(t => t.id))
+    changeTracks([...latest.current.tracks, ...allTracks.filter(t => !shown.has(t.id))])
+  }, [allTracks, changeTracks])
+
+  const handleTrackAdded = useCallback((added: Track) => {
+    setAllTracks(prev => { const next = [...prev, added]; saveList(next); return next })
+    changeTracks([...latest.current.tracks, added])
   }, [changeTracks])
 
-  const handleTracksAdded = useCallback((added: Track[]) => {
-    setAllTracks(prev => [...prev, ...added])
-    changeTracks([...latest.current.tracks, ...added])
-    setShowUpload(false)
-  }, [changeTracks])
+  // Una pista sin medición de volumen se mide sola, de a una y solo con la música en pausa.
+  const measured = useRef(new Set<string>())
+  const [measureTurn, setMeasureTurn] = useState(0)
+  useEffect(() => {
+    if (playing || !mounted) return
+    const target = tracks.find(t => t.lufs === undefined && items[t.id]?.src && !measured.current.has(t.id))
+    if (!target) return
+    measured.current.add(target.id)
+    let alive = true
+    void fetch(items[target.id]!.src!).then(r => r.blob()).then(measureLoudness).then(({ lufs }) => {
+      if (lufs === null || !alive) return
+      const withLufs = (t: Track) => (t.id === target.id ? { ...t, lufs } : t)
+      setTracks(prev => prev.map(withLufs))
+      setAllTracks(prev => { const next = prev.map(withLufs); saveList(next); return next })
+      if (target.source === 'uploaded' && target.storage_path) {
+        void fetch('/api/pistas', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: target.storage_path, lufs }),
+        }).catch(() => {})
+      }
+    }).catch(() => {}).finally(() => setMeasureTurn(n => n + 1))
+    return () => { alive = false }
+  }, [tracks, items, playing, mounted, measureTurn])
 
   const saveShow = () => {
     if (!showName.trim()) return
@@ -311,10 +392,12 @@ export default function Home() {
   const handleAction = useCallback((action: Action) => {
     if (action.type === 'play') play(action.id)
     else if (action.type === 'pause') pause()
-    else if (action.type === 'restart') restart()
+    else if (action.type === 'restart') seek(0)
+    else if (action.type === 'seek' && Number.isFinite(action.time)) seek(action.time)
+    else if (action.type === 'select' && typeof action.id === 'string') select(action.id)
     else if (action.type === 'order' && Array.isArray(action.ids)) handleReorder(action.ids)
     else if (action.type === 'volume' && Number.isFinite(action.value)) changeVolume(action.value)
-  }, [play, pause, restart, handleReorder, changeVolume])
+  }, [play, pause, seek, select, handleReorder, changeVolume])
 
   const control = useControlHost(getState, handleAction)
   const phoneOn = control.status === 'direct' || control.status === 'internet'
@@ -396,6 +479,11 @@ export default function Home() {
               )}
               <button type="button" onClick={() => setShowSave(true)} title="Guardar este orden como show"><Save size={20} /> Guardar</button>
               <button type="button" onClick={() => setShowUpload(true)}><Upload size={20} /> Subir</button>
+              {hiddenCount > 0 && (
+                <button type="button" onClick={restoreHidden} title="Vuelve a mostrar las pistas originales que quitaste">
+                  <Eye size={20} /> {hiddenCount === 1 ? 'Mostrar 1 quitada' : `Mostrar ${hiddenCount} quitadas`}
+                </button>
+              )}
             </div>
           </header>
           <div className={css.listScroll}>
@@ -409,7 +497,7 @@ export default function Home() {
           <NowBar
             track={track} state={track ? items[track.id] : undefined}
             isPlaying={playing} time={time} duration={duration} volume={volume}
-            onPlayPause={handlePlayPause} onRestart={restart} onVolume={changeVolume}
+            onPlayPause={handlePlayPause} onPrev={handlePrev} onNext={handleNext} onSeek={seek} onVolume={changeVolume}
           />
           <label className={css.leveling} title="Baja las pistas más fuertes al nivel de las demás">
             <input type="checkbox" checked={leveling} onChange={toggleLeveling} />
@@ -424,6 +512,25 @@ export default function Home() {
           : phoneOn && needsClick && <p className={css.notice} role="status">Haz un clic aquí para que el celular pueda activar el sonido.</p>
         )}
 
+        {showUpload && <UploadDialog onAdded={handleTrackAdded} onClose={() => setShowUpload(false)} />}
+
+        {toDelete && (
+          <ConfirmDialog
+            title={toDelete.source === 'uploaded' ? '¿Borrar esta pista?' : '¿Quitar esta pista del set list?'}
+            confirm={toDelete.source === 'uploaded' ? 'Borrar para siempre' : 'Quitar'}
+            danger={toDelete.source === 'uploaded'}
+            busy={deleting}
+            onConfirm={confirmDelete}
+            onClose={() => { if (!deleting) setToDelete(null) }}
+          >
+            {toDelete.source === 'uploaded' ? (
+              <p><strong>{toDelete.name}</strong> se borrará del almacenamiento y se liberará su espacio. No se puede deshacer: para tenerla de nuevo habrá que volver a subirla.</p>
+            ) : (
+              <p><strong>{toDelete.name}</strong> es una de las pistas originales del sitio: no se borra, solo se oculta en este equipo. Puedes volver a mostrarla con &quot;Mostrar quitadas&quot;.</p>
+            )}
+          </ConfirmDialog>
+        )}
+
         {showPair && (
           <PairDialog
             status={control.status} createCode={control.createCode}
@@ -432,8 +539,6 @@ export default function Home() {
         )}
       </main>
 
-      {/* ── UPLOAD ── */}
-      {showUpload && <UploadModal onClose={() => setShowUpload(false)} onTracksAdded={handleTracksAdded} />}
 
       {/* ── SAVE SHOW ── */}
       {showSave && (

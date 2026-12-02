@@ -21,6 +21,8 @@ export type Action =
   | { type: 'play'; id: string }
   | { type: 'pause' }
   | { type: 'restart' }
+  | { type: 'select'; id: string }   // elegir sin reproducir
+  | { type: 'seek'; time: number }   // ir a un segundo de la canción actual
   | { type: 'order'; ids: string[] }
   | { type: 'volume'; value: number }
 

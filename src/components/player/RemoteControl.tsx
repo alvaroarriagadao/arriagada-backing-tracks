@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { RESTART_AFTER_S, neighbor } from '@/lib/navigate'
 import NowBar from './NowBar'
 import TrackList from './TrackList'
 import { useControlRemote } from './use-control-remote'
@@ -120,7 +121,16 @@ export default function RemoteControl() {
         disabled={!connected}
         onVolume={setVolume}
         onPlayPause={() => { if (current) send(playing ? { type: 'pause' } : { type: 'play', id: current.id }) }}
-        onRestart={() => send({ type: 'restart' })}
+        onPrev={() => {
+          if ((state?.time ?? 0) > RESTART_AFTER_S) { send({ type: 'seek', time: 0 }); return }
+          const id = neighbor(tracks.map(t => t.id), state?.currentId ?? null, -1)
+          if (id) send(playing ? { type: 'play', id } : { type: 'select', id })
+        }}
+        onNext={() => {
+          const id = neighbor(tracks.map(t => t.id), state?.currentId ?? null, 1)
+          if (id) send(playing ? { type: 'play', id } : { type: 'select', id })
+        }}
+        onSeek={time => send({ type: 'seek', time })}
       />
     </main>
   )

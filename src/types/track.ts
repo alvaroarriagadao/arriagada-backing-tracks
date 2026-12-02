@@ -4,9 +4,10 @@ export type Track = {
   id: string
   name: string
   artist: string
-  url: string         // /backingtracks/... or Supabase public URL
-  format: 'mp3' | 'wav'
+  url: string           // /backingtracks/... o /api/pistas/archivo?id=... (privadas)
+  format: string        // mp3, wav, m4a, flac
+  mime?: string
   source: TrackSource
-  storage_path?: string  // only for uploaded tracks (for deletion)
+  storage_path?: string  // id de la pista subida (para borrarla)
   lufs?: number          // volumen percibido medido con scripts/medir-volumen.sh
 }

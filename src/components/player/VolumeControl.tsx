@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Minus, Plus, Volume1, Volume2, VolumeX } from 'lucide-react'
 import { VOLUME_STEP } from '@/lib/levels'
+import Slider from './Slider'
 import css from './player.module.css'
 
 const SETTLE_MS = 4500 // si la orden no se confirma, la perilla vuelve al valor real
@@ -42,12 +43,7 @@ export default function VolumeControl({ value, disabled = false, onChange }: Pro
       <button type="button" onClick={() => set(shown - VOLUME_STEP)} disabled={disabled || shown <= 0} aria-label="Bajar volumen">
         <Minus size={22} />
       </button>
-      <input
-        type="range" min={0} max={100} step={1} value={shown} disabled={disabled}
-        onChange={e => set(Number(e.target.value))}
-        aria-label="Volumen" aria-valuetext={`${shown} %`}
-        style={{ '--played': `${shown}%` } as React.CSSProperties}
-      />
+      <Slider value={shown} max={100} step={VOLUME_STEP} label="Volumen" valueText={`${shown} %`} disabled={disabled} onChange={set} />
       <button type="button" onClick={() => set(shown + VOLUME_STEP)} disabled={disabled || shown >= 100} aria-label="Subir volumen">
         <Plus size={22} />
       </button>

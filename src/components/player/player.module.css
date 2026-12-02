@@ -236,15 +236,51 @@
   background: rgb(3 6 11 / .45);
 }
 .nowMain { display: flex; align-items: center; gap: 10px; }
-.nowLine { position: absolute; inset: 0 0 auto; height: 5px; background: var(--line); }
-.nowLine span { display: block; height: 100%; background: var(--stone); transform-origin: left; }
+.transport { flex: none; display: flex; align-items: center; gap: 4px; }
+.seek { display: flex; align-items: center; gap: 12px; font-variant-numeric: tabular-nums; }
+.seek > span { flex: none; min-width: 3.1em; color: var(--steel); font-size: 16px; }
+.seek > span:last-child { text-align: right; }
+
+/* Barra propia: se toca o arrastra desde cualquier punto, también con el dedo. */
+.slider {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.slider[aria-disabled] { opacity: .35; cursor: default; }
+.sliderTrack {
+  position: absolute;
+  inset: calc(50% - 4px) 0 auto;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--line);
+}
+.sliderTrack span { display: block; width: var(--fill); height: 100%; background: var(--stone); }
+.sliderThumb {
+  position: absolute;
+  top: calc(50% - 12px);
+  left: calc(var(--fill) - 12px);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--stone);
+  box-shadow: 0 1px 6px rgb(0 0 0 / .5);
+  transition: transform .1s;
+}
+.slider[data-dragging] .sliderThumb { transform: scale(1.25); }
+.slider:focus-visible { outline: 3px solid var(--lamp); outline-offset: 2px; border-radius: 8px; }
 .nowText { flex: 1; min-width: 0; }
 .nowName { overflow: hidden; font-size: 25px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .nowTime { min-height: 1.3em; color: var(--steel); font-variant-numeric: tabular-nums; }
 .now button { flex: none; display: grid; place-items: center; border-radius: 50%; }
 .now button:disabled { opacity: .35; }
-.now .restart { width: 60px; height: 60px; }
-.now .restart:hover:not(:disabled) { background: var(--raised-hover); }
+.now .transport button:not(.play) { width: 56px; height: 56px; }
+.now .transport button:not(.play):hover:not(:disabled) { background: var(--raised-hover); }
 .now .play { width: 76px; height: 76px; background: var(--stone); color: #05080d; }
 .now .play:hover:not(:disabled) { background: #fff; }
 
@@ -270,18 +306,6 @@
 .volume button:hover:not(:disabled) { background: var(--raised-hover); color: var(--stone); }
 .volume button:disabled { opacity: .35; }
 .volumeValue { flex: none; width: 3.6em; text-align: right; color: var(--stone); font-variant-numeric: tabular-nums; }
-/* El área para tocar mide 44 px aunque la barra se vea delgada. */
-.volume input[type='range'] { flex: 1; min-width: 0; height: 44px; }
-.volume input[type='range']:disabled { opacity: .35; cursor: default; }
-.volume input[type='range']::-webkit-slider-runnable-track {
-  height: 8px;
-  border-radius: 4px;
-  background: linear-gradient(to right, var(--stone) var(--played), var(--line) 0);
-}
-.volume input[type='range']::-webkit-slider-thumb { width: 24px; height: 24px; margin-top: -8px; background: var(--stone); }
-.volume input[type='range']::-moz-range-track { height: 8px; border-radius: 4px; background: var(--line); }
-.volume input[type='range']::-moz-range-progress { height: 8px; border-radius: 4px; background: var(--stone); }
-.volume input[type='range']::-moz-range-thumb { width: 24px; height: 24px; border: 0; background: var(--stone); }
 .leveling {
   flex: none;
   display: flex;
@@ -328,6 +352,72 @@
 .pair strong { font-weight: 500; overflow-wrap: anywhere; }
 .qr { flex: none; width: 250px; height: 250px; border-radius: 10px; }
 .code { font-size: 46px; font-weight: 600; line-height: 1; white-space: nowrap; }
+
+/* ── Confirmar y subir ── */
+.dialogText { color: var(--steel); }
+.dialogText strong { color: var(--stone); font-weight: 500; }
+.page .danger { background: #ff8b80; color: #2a0603; }
+.page .danger:hover:not(:disabled) { background: #ffa59c; }
+.page .danger:disabled { opacity: .45; }
+.uploadDialog { width: min(760px, calc(100vw - 32px)); }
+.page .dropZone {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 20px;
+  padding: 26px 18px;
+  border: 2px dashed var(--line);
+  border-radius: 16px;
+  background: rgb(255 255 255 / .02);
+  color: var(--steel);
+  font-size: 17px;
+  text-align: center;
+}
+.page .dropZone strong { color: var(--stone); font-size: 22px; font-weight: 500; }
+.page .dropZone:hover:not(:disabled), .page .dropZone[data-dragging] { border-color: var(--stone); background: var(--raised); }
+.page .dropZone:disabled { opacity: .5; }
+.uploads { display: grid; gap: 10px; margin-top: 18px; list-style: none; }
+.uploads li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgb(255 255 255 / .04);
+}
+.uploads li[data-status='done'] { background: rgb(94 220 147 / .1); }
+.uploads li[data-status='error'] { background: rgb(255 139 128 / .1); }
+.uploadIcon { flex: none; margin-top: 4px; color: var(--steel); }
+.uploadMain { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.uploadFields { display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px; }
+.uploadFields input {
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0b111b;
+  color: var(--stone);
+  font: inherit;
+}
+.uploadFields input:focus { outline: 2px solid var(--lamp); outline-offset: 1px; }
+.uploadName { font-size: 19px; font-weight: 500; overflow-wrap: anywhere; }
+.uploadName span { color: var(--steel); font-weight: 400; }
+.uploadState { display: flex; align-items: center; gap: 6px; color: var(--steel); font-size: 16px; font-variant-numeric: tabular-nums; }
+.uploads li[data-status='done'] .uploadState { color: var(--ready); }
+.uploads li[data-status='error'] .uploadState { color: #ff9d93; }
+.uploadBar { height: 6px; overflow: hidden; border-radius: 3px; background: var(--line); }
+.uploadBar span { display: block; height: 100%; background: var(--lamp); transform-origin: left; transition: transform .2s; }
+.uploadLevel { display: flex; align-items: flex-start; gap: 6px; color: var(--steel); font-size: 15px; }
+.uploadLevel[data-quiet] { color: var(--lamp); }
+.uploadLevel svg { flex: none; margin-top: 2px; }
+.page .uploadRemove { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--steel); }
+.page .uploadRemove:hover { background: var(--raised-hover); color: var(--stone); }
+@media (max-width: 600px) {
+  .uploadFields { grid-template-columns: 1fr; }
+  .dialog { padding: 20px; }
+}
 
 /* ── Control en el celular ── */
 .remote { display: flex; flex-direction: column; background: var(--night); }

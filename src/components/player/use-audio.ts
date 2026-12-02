@@ -48,9 +48,12 @@ export function useAudio({ id, src, playing, gain, onEnded, onBlocked, onBroken 
     return () => { clearInterval(timer); audio.volume = target }
   }, [gain])
 
-  const restart = useCallback(() => {
-    if (ref.current?.src) ref.current.currentTime = 0
-    setTime(0)
+  const seek = useCallback((to: number) => {
+    const audio = ref.current
+    if (!audio?.src || !Number.isFinite(to)) return
+    const end = Number.isFinite(audio.duration) ? audio.duration : to
+    audio.currentTime = Math.min(Math.max(0, to), Math.max(0, end - 0.25))
+    setTime(audio.currentTime)
   }, [])
 
   const props = {
@@ -62,5 +65,5 @@ export function useAudio({ id, src, playing, gain, onEnded, onBlocked, onBroken 
     onEnded,
     onError: () => { if (src) onBroken() },
   }
-  return { props, time, duration, restart }
+  return { props, time, duration, seek }
 }
